@@ -82,6 +82,32 @@ test('tickets: cria, valida, edita, muda situação e exclui', async t => {
   assert.equal((await a.chamar('tickets')).d.lista.length, 1);
 });
 
+test('ticket corrigido: o cadastro do cliente é acertado, sem deixar um errado sobrando', async t => {
+  const a = await montar(t);
+  await a.chamar('configurar', { pin: '123456' });
+  const pessoas = async () => (await a.chamar('pessoas')).d.lista.map(p => [p.nome, p.telefone]);
+  const { d } = await a.chamar('tickets', { ...cliente, nome: 'Ana Sousa', telefone: '11988887770' });
+  await a.chamar(`tickets/${d.id}`, cliente, 'PUT');
+  assert.deepEqual(await pessoas(), [['Ana Souza', '5511988887777']]);
+  // Outro ticket usa o telefone antigo: os dois números são de verdade.
+  await a.chamar('tickets', { ...cliente, modelo: 'Moto G' });
+  await a.chamar(`tickets/${d.id}`, { ...cliente, telefone: '21977776666' }, 'PUT');
+  assert.deepEqual((await pessoas()).map(p => p[1]).sort(), ['5511988887777', '5521977776666']);
+  // O número novo já é de outra pessoa: o cadastro dela não muda.
+  await a.chamar('tickets', { ...cliente, nome: 'Bruno', telefone: '31966665555' });
+  await a.chamar(`tickets/${d.id}`, { ...cliente, telefone: '31966665555' }, 'PUT');
+  assert.ok((await pessoas()).some(p => p[0] === 'Bruno' && p[1] === '5531966665555'));
+});
+
+test('papel impresso: dados da loja guardados e só com o código', async t => {
+  const a = await montar(t);
+  assert.equal((await a.chamar('loja')).s, 401);
+  await a.chamar('configurar', { pin: '123456' });
+  assert.deepEqual((await a.chamar('loja')).d, { dados: '', garantia: '' });
+  await a.chamar('loja', { dados: ' Rua A, 1 ', garantia: '90 dias' }, 'PUT');
+  assert.deepEqual((await a.chamar('loja')).d, { dados: 'Rua A, 1', garantia: '90 dias' });
+});
+
 test('aviso: usa o nome salvo no WhatsApp; sem ele, vai sem nome', async t => {
   const a = await montar(t);
   await a.chamar('configurar', { pin: '123456' });
@@ -541,7 +567,7 @@ test('banco com as opções antigas: textos padrão atualizados, os da loja mant
   const pasta = mkdtempSync(join(tmpdir(), 'fc-v4-')), arq = join(pasta, 'fernando-cell.db');
   abrirBanco(pasta).close();
   const v4 = new DatabaseSync(arq);
-  v4.exec(`DROP INDEX tickets_pago; ALTER TABLE tickets DROP COLUMN pago_em; ALTER TABLE tickets DROP COLUMN pago_auto;
+  v4.exec(`DROP TABLE venda_itens; DROP TABLE venda_pagamentos; DROP TABLE estoque_mov; DROP TABLE vendas; DROP TABLE produtos; DROP TABLE clientes; DROP TABLE smb_arquivo; ALTER TABLE tickets DROP COLUMN pagamento; DROP INDEX tickets_pago; ALTER TABLE tickets DROP COLUMN pago_em; ALTER TABLE tickets DROP COLUMN pago_auto;
     ALTER TABLE mensagens ADD COLUMN escolha TEXT NOT NULL DEFAULT ''; ALTER TABLE conversas ADD COLUMN pedido TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 4;
     INSERT INTO tickets (nome, telefone, modelo, criado_em, atualizado_em, valor, status) VALUES ('A', '1', 'B', 1, 7, 900, 'entregue'), ('C', '2', 'D', 1, 7, 900, 'pronto')`);
   gravarConfig(v4, 'modelos', { entrada: 'Oi\n{aparelhos}\nQualquer dúvida, é só responder.', previsao: 'Texto da loja {prazo}', respostaOk: 'x' });

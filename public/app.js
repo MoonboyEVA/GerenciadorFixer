@@ -1,12 +1,16 @@
 import { $, $$, api, avisar, folha, fone, h, horaDe, icone, perguntar, pintar, plural, quando, tentar } from './util.js';
-import { buscarTicket, filtrarPor, formulario, recarregarTickets, telaTickets } from './tickets.js';
+import { abrirAntigo, abrirTicket, buscarTicket, escolhido, filtrarPor, formulario, recarregarTickets, telaTickets } from './tickets.js';
 import { agendar, formulario as formularioAgenda, irParaDia, marcarAgora, recarregarAgenda, telaAgenda, virouDia } from './agenda.js';
 import { conferirAlarme } from './alarme.js';
 import { recarregarFaturamento, telaFaturamento } from './faturamento.js';
-import { conferirRecados, naTela, recarregarConversas, telaConversas } from './conversas.js';
+import { abrirProduto, recarregarEstoque, telaEstoque } from './estoque.js';
+import { abrirCliente, recarregarClientes, telaClientes } from './clientes.js';
+import { abrirVenda, finalizarPelaTecla, novaVenda, recarregarVendas, telaVendas } from './vendas.js';
+import { dizer, ouvir, sempreSolta, solta, soltar } from './janela.js';
+import { abrirConversa, comecarSolta, conferirRecados, naTela, recarregarConversas, telaConversas } from './conversas.js';
 import { avisoWa, historico, telaAvisos, telaPromocoes } from './mensagens.js';
 
-const ABAS = { inicio: 'Início', agenda: 'Agenda', tickets: 'Tickets', conversas: 'Conversas', avisos: 'Avisos', promocoes: 'Promoções', faturamento: 'Faturamento', estoque: 'Estoque' };
+const ABAS = { inicio: 'Início', agenda: 'Agenda', tickets: 'Tickets', vendas: 'Vendas', estoque: 'Estoque', clientes: 'Clientes', conversas: 'Conversas', avisos: 'Avisos', promocoes: 'Promoções', faturamento: 'Faturamento' };
 let aba = 'inicio', wa = { situacao: 'desconectado' }, folhaAjustes = null;
 
 /* ---------- Bloqueio ---------- */
@@ -51,11 +55,17 @@ addEventListener('keydown', e => {
   else if (e.key === 'Backspace') tecla('x');
 });
 addEventListener('bloquear', () => { if ($('#trava').hidden) mostrarTrava('entrar'); });
+// Entrar ou bloquear em uma janela vale para a outra.
+ouvir('entrou', async () => { if (!$('#trava').hidden && (await api('sessao')).logado) entrar(false); });
+ouvir('bloqueou', () => dispatchEvent(new Event('bloquear')));
 
-async function entrar() {
+async function entrar(contar = true) {
   wa = await api('wa');
   $('#trava').hidden = true;
   $('#app').hidden = false;
+  if (contar) dizer('entrou');
+  // Alarmes e rascunhos ficam com a janela principal, para nada tocar ou perguntar em dobro.
+  if (solta) { comecarSolta(); await ir('conversas'); return tentar(conferirRecados); }
   await ir('inicio');
   tentar(conferirAlarme);
   tentar(conferirRecados);
@@ -79,21 +89,32 @@ addEventListener('keydown', async e => {
   if ($('#app').hidden || e.repeat) return;
   const d = $$('dialog[open]').at(-1);
   if (e.key === 'Enter' && e.ctrlKey && d) { e.preventDefault(); $('form', d)?.requestSubmit(); }
-  if (!['F2', 'F3', 'F4'].includes(e.key) || e.altKey) return;
+  if (!['F2', 'F3', 'F4', 'F6', 'F9'].includes(e.key) || e.altKey) return;
   e.preventDefault();
   if (d) return;
   if (e.key === 'F2') formulario();
   if (e.key === 'F3') { if (aba !== 'tickets') await ir('tickets'); buscarTicket(); }
   if (e.key === 'F4') agendar();
+  if (e.key === 'F6') novaVenda();
+  if (e.key === 'F9' && aba === 'vendas') finalizarPelaTecla();
 });
 
 /* ---------- Navegação ---------- */
 pintar($('#abas'), Object.entries(ABAS).map(([k, n]) => h`<button data-aba="${k}">${icone(k)}${n}</button>`));
-$('#abas').onclick = e => { const b = e.target.closest('[data-aba]'); if (b) ir(b.dataset.aba); };
+$('#abas').onclick = e => { const b = e.target.closest('[data-aba]'); if (b && !(b.dataset.aba === 'conversas' && sempreSolta.valor && soltar())) ir(b.dataset.aba); };
 addEventListener('ir', e => ir(e.detail));
+for (const [nome, abrir] of Object.entries({ 'ver-produto': abrirProduto, 'ver-cliente': abrirCliente, 'ver-venda': abrirVenda, 'ver-antigo': abrirAntigo, 'ver-ticket': abrirTicket })) addEventListener(nome, e => abrir(e.detail));
+if (solta) ouvir('conversa', tel => { if (!$('#app').hidden && !$('dialog[open]')) abrirConversa(tel); });
+else ouvir('mostrar', ({ aba: qual, ticket }) => { if ($('#app').hidden || $('dialog[open]')) return; focus(); qual === 'tickets' && ticket ? abrirTicket(ticket) : ir(qual); });
 
-const TELAS = { inicio: telaInicio, agenda: telaAgenda, tickets: telaTickets, conversas: telaConversas, avisos: telaAvisos, promocoes: telaPromocoes, faturamento: telaFaturamento, estoque: telaEstoque };
+const TELAS = { inicio: telaInicio, agenda: telaAgenda, tickets: telaTickets, conversas: telaConversas, avisos: telaAvisos, promocoes: telaPromocoes, faturamento: telaFaturamento, estoque: telaEstoque, vendas: telaVendas, clientes: telaClientes };
 async function ir(nova) {
+  if (solta && nova !== 'conversas') {
+    if (!opener || opener.closed) return avisar('Abra a janela principal do app para ver isto', true);
+    dizer('mostrar', { aba: nova, ticket: escolhido() });
+    try { opener.focus(); } catch {}
+    return avisar('Aberto na janela principal');
+  }
   aba = nova;
   $$('#abas button').forEach(b => b.dataset.aba === nova ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   // Tela montada fora da página: se trocar de aba no meio do carregamento, a antiga não aparece por cima.
@@ -152,11 +173,12 @@ async function telaInicio(el) {
         h`<button class="item" data-ver="${k}">${n}<span class="valor numero ${k === 'atrasados' && 'atrasado'}">${r[k]}</span>${icone('seta', 'p seta')}</button>`)}</div>
       ${proximos.length > 0 && h`<p class="rotulo">Hoje na agenda</p><div class="grupo hoje-agenda">${proximos.map(a => h`<button class="item" data-dia="${a.inicio}">
         <b class="hora-item">${horaDe(a.inicio)}</b><span class="meio"><b>${a.nome}</b><small>${[a.modelo, a.servico].filter(Boolean).join(' · ')}</small></span></button>`)}</div>`}
-      <button class="botao azul largo" data-novo title="F2">Novo ticket</button>
+      <div class="pes dois"><button class="botao azul largo" data-novo title="F2">Novo ticket</button><button class="botao verde largo" data-vender title="F6">Vender</button></div>
       <div class="grupo rodape-wa" data-linha-wa>${linhaWa()}</div></div></div>`);
   $('.rodape-wa', el).style.marginTop = '16px';
   $('.inicio', el).append(cena());
   $('[data-novo]', el).onclick = () => formulario();
+  $('[data-vender]', el).onclick = () => novaVenda();
   $$('[data-ver]', el).forEach(b => { b.onclick = () => { filtrarPor(b.dataset.ver); ir('tickets'); }; });
   $$('[data-dia]', el).forEach(b => { b.onclick = () => { irParaDia(Number(b.dataset.dia)); ir('agenda'); }; });
   hora(el);
@@ -182,12 +204,6 @@ minuto();
 const foco = () => document.body.classList.toggle('sem-foco', !document.hasFocus());
 addEventListener('blur', foco); addEventListener('focus', foco);
 addEventListener('focus', () => { if (aba === 'inicio' && Date.now() - inicioEm > 5 * 60_000) renovar(); });
-
-/* ---------- Estoque ---------- */
-function telaEstoque(el) {
-  pintar(el, h`<div class="pagina"><div class="topo"><h1>Estoque</h1></div><div class="vazio">${icone('estoque')}<h2>O estoque ainda não foi montado</h2>
-    <p>Esta aba será feita a partir do arquivo com a lista de produtos da loja.</p></div></div>`);
-}
 
 /* ---------- Ajustes ---------- */
 const TEMPOS = { agenda: [[0, 'Na hora'], [10, '10 min'], [30, '30 min'], [60, '1h']], entrega: [[0, 'Na hora'], [60, '1h'], [180, '3h'], [1440, '1 dia']] };
@@ -231,7 +247,7 @@ const blocoWa = () => ({
 
 async function ajustes() {
   if (folhaAjustes) return;
-  const [m, al, mn, cv] = await tentar(() => Promise.all([api('modelos'), api('alarmes'), api('manutencao'), api('conversas/config')])) ?? [];
+  const [m, al, mn, cv, loja] = await tentar(() => Promise.all([api('modelos'), api('alarmes'), api('manutencao'), api('conversas/config'), api('loja')])) ?? [];
   if (!m || folhaAjustes) return;
   const tema = localStorage.getItem('tema') || 'escuro';
   const d = folhaAjustes = folha(h`<div class="miolo"><div class="barra"><span></span><h2>Ajustes</h2><button class="link forte" data-fechar>OK</button></div>
@@ -240,6 +256,7 @@ async function ajustes() {
       <p class="rotulo">Alarmes</p><div data-bloco-alarme>${blocoAlarme(al)}</div>
       <p class="rotulo">Conversas com clientes</p>
       <div class="grupo"><div class="item">Avisar quando o cliente responder${simNao('avisar', cv.avisar)}</div>
+        <div class="item">Abrir sempre em janela separada${simNao('soltar', sempreSolta.valor)}</div>
       </div>
       <p class="rotulo">Computador</p><div data-bloco-computador>${blocoComputador(mn)}</div>
       <p class="rotulo">Aparência</p>
@@ -260,13 +277,21 @@ async function ajustes() {
         <p class="nota nota-apos">{nome}, {aparelho} e {prazo} são preenchidos sozinhos. Na entrada, {aparelhos} vira a lista com a previsão de cada um.</p>
         <div class="pes"><button class="botao">Salvar mensagens</button><button type="button" class="botao" data-padrao>Usar as originais</button></div>
       </form>
+      <form data-loja>
+        <p class="rotulo">Papel impresso: dados da loja</p>
+        <div class="grupo"><textarea class="texto" name="dados" maxlength="500" rows="4" placeholder="Endereço, CNPJ e telefone">${loja.dados}</textarea></div>
+        <p class="rotulo">Papel impresso: garantia</p>
+        <div class="grupo"><textarea class="texto" name="garantia" maxlength="1500" rows="4" placeholder="Ex.: Garantia de 90 dias sobre o serviço">${loja.garantia}</textarea></div>
+        <div class="pes"><button class="botao">Salvar dados do papel</button></div>
+      </form>
       <p class="rotulo">Atalhos do teclado</p>
-      <div class="grupo">${[['F2', 'Novo ticket'], ['F3', 'Buscar ticket'], ['F4', 'Agendar'], ['Ctrl + Enter', 'Salvar o que está aberto']].map(([k, n]) => h`<div class="item">${n}<span class="valor">${k}</span></div>`)}</div>
+      <div class="grupo">${[['F2', 'Novo ticket'], ['F3', 'Buscar ticket'], ['F4', 'Agendar'], ['F6', 'Vender'], ['F9', 'Finalizar a venda'], ['Ctrl + Enter', 'Salvar o que está aberto']].map(([k, n]) => h`<div class="item">${n}<span class="valor">${k}</span></div>`)}</div>
       <p class="rotulo">Segurança</p>
       <div class="grupo"><div class="item"><button class="link" data-trocar>Trocar código</button></div><div class="item"><button class="link" data-bloquear>Bloquear agora</button></div></div>
     </div></div>`);
   $('[data-temas]', d).style.marginBottom = '24px';
-  $('[data-modelos] .pes', d).style.marginBottom = '24px';
+  for (const f of ['modelos', 'loja']) $(`[data-${f}] .pes`, d).style.marginBottom = '24px';
+  $('[data-loja]', d).onsubmit = e => { e.preventDefault(); tentar(async () => { await api('loja', Object.fromEntries(new FormData(e.target)), 'PUT'); avisar('Dados do papel salvos'); }); };
   d.addEventListener('close', () => { folhaAjustes = null; });
   ligarAlarmes(d, al);
   d.addEventListener('click', async e => {
@@ -281,12 +306,14 @@ async function ajustes() {
     }
     if ('padrao' in t.dataset) for (const k in m.padrao) $('[data-modelos]', d)[k].value = m.padrao[k];
     if (t.closest('[data-al=inicio]')) tentar(async () => { await api('manutencao/inicio', { ligado: t.dataset.v === '1' }, 'PUT'); await mostrarComputador(); });
+    const emJanela = t.closest('[data-al=soltar]');
+    if (emJanela) { sempreSolta.valor = t.dataset.v === '1'; $$('button', emJanela).forEach(b => b.setAttribute('aria-pressed', b === t)); }
     const conversa = t.closest('[data-al=avisar]');
     if (conversa) tentar(async () => { await api('conversas/config', { [conversa.dataset.al]: t.dataset.v === '1' }, 'PUT'); $$('button', conversa).forEach(b => b.setAttribute('aria-pressed', b === t)); });
     if ('verificar' in t.dataset) { t.disabled = true; tentar(async () => { await api('manutencao/verificar', {}); await mostrarComputador(); }); }
     if ('encerrar' in t.dataset) encerrar();
     if ('trocar' in t.dataset) trocarCodigo();
-    if ('bloquear' in t.dataset) { await tentar(() => api('sair', {})); mostrarTrava('entrar'); }
+    if ('bloquear' in t.dataset) { await tentar(() => api('sair', {})); mostrarTrava('entrar'); dizer('bloqueou'); }
   });
   $('[data-modelos]', d).onsubmit = e => {
     e.preventDefault();
@@ -333,8 +360,11 @@ fonte.onmessage = ({ data }) => {
       pintar($('[data-linha-wa]'), linhaWa());
       pintar($('[data-wa]'), avisoWa(wa));
     }
+    if (data === 'estoque') await recarregarEstoque();
+    if (data === 'vendas') { await recarregarVendas(); await recarregarClientes(); }
+    if (data === 'clientes') await recarregarClientes();
     if (data === 'faturamento') await recarregarFaturamento();
-    if (data === 'alarme') await conferirAlarme();
+    if (data === 'alarme' && !solta) await conferirAlarme();
     if (data === 'manutencao' && folhaAjustes) await mostrarComputador();
     if (data === 'conversas') { await conferirRecados(); await recarregarConversas(); await recarregarTickets(); }
     if (data === 'envios') { await recarregarConversas(); await historico(); await recarregarTickets(); await recarregarAgenda(); }

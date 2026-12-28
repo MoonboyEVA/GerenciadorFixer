@@ -21,13 +21,34 @@ Elas têm CPF, telefone e fotos de clientes: guarde com cuidado.
 CONVERSAS COM CLIENTES
 Ao salvar um ticket novo, o cliente recebe a mensagem com os aparelhos e a previsão de cada um.
 Quando ele responde, o app apita e mostra um aviso no canto. As respostas ficam na aba Conversas.
+O botão "Abrir em janela" solta as conversas em uma janela própria. Fechou a janela, elas voltam para a aba.
+Para abrir sempre assim: Ajustes, "Abrir sempre em janela separada".
 Só aparecem conversas de clientes da loja. O resto do WhatsApp continua só no celular.
 Fotos e áudios do cliente aparecem como aviso: para ver ou ouvir, use o celular.
 Em Ajustes dá para desligar o aviso e mudar todos os textos.
 
+ESTOQUE E PROGRAMA ANTIGO (SMB)
+No Estoque, Importar traz tudo do SMB: feche o SMB, confira a pasta e clique em Trazer do SMB. Ele não é alterado.
+Pode repetir quantas vezes quiser. O que foi vendido, cadastrado ou corrigido aqui continua como está.
+Quantidades já mudadas aqui também continuam, a não ser que você marque a opção de trocar.
+Cada coisa vai para o seu lugar: produtos no Estoque, vendas de balcão em Vendas, ordens de serviço em Tickets (SMB) e pessoas em Clientes.
+Uma cópia em JSON de tudo o que havia no SMB fica em %LOCALAPPDATA%\FernandoCell\smb.
+
+EXPORTAR E IMPORTAR
+A planilha abre no Excel. Para importar de volta, salve como CSV.
+"Loja inteira" leva estoque, vendas e clientes para outro computador. Lá, importar esse arquivo TROCA os dados de lá.
+Antes de importar, uma cópia do banco fica em copias\antes-de-importar.db.
+
+VENDAS
+F6 abre uma venda nova e F9 finaliza. O leitor de código de barras funciona no campo de produto.
+Cancelar uma venda devolve os produtos ao estoque e tira o valor do Faturamento.
+Peças usadas em conserto são marcadas na ficha do ticket: baixam o estoque sem mudar o valor.
+
 FATURAMENTO
 O valor do ticket entra no Faturamento quando o aparelho é marcado como Entregue. Se o cliente pagar antes, registre em Pagamento, na ficha.
 Excluir um ticket pago também tira o valor do Faturamento.
+Para imprimir: botão Imprimir na ficha do ticket, na venda pronta ou no Histórico. Serve para folha A4 e para papel de cupom.
+O endereço e a garantia que saem no papel ficam em Ajustes, Papel impresso.
 
 ALARMES
 Agendamentos e entregas tocam no próprio app, mesmo com as notificações do Windows desligadas.

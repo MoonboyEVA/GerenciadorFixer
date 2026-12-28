@@ -1,4 +1,5 @@
 import { $, $$, api, avisar, folha, fone, h, horaDe, icone, mascarar, pintar, quando, tentar } from './util.js';
+import { estaSolta, recolher, sempreSolta, solta, soltar } from './janela.js';
 import { avisoWa, agenda } from './mensagens.js';
 import { abrirTicket, formulario, NOMES } from './tickets.js';
 
@@ -9,15 +10,32 @@ let raiz = null, atual = null, aberta = null, lista = [], rapidas = [], vez = 0;
 const escrevendo = new Map(); // o que ficou digitado em cada conversa
 
 const ir = aba => dispatchEvent(new CustomEvent('ir', { detail: aba }));
-export const abrirConversa = telefone => { atual = String(telefone); ir('conversas'); };
+export function abrirConversa(telefone) {
+  // Já solta, ou configurada para sempre soltar: a janela principal continua onde está.
+  if (!solta && (estaSolta() || sempreSolta.valor) && soltar(String(telefone))) return;
+  atual = String(telefone);
+  ir('conversas');
+}
+/** Ao abrir, a janela solta já começa na conversa em que se estava. */
+export function comecarSolta() { atual = localStorage.getItem('conversas-abrir'); localStorage.removeItem('conversas-abrir'); }
+addEventListener('conversas-janela', () => { if (!solta && raiz?.isConnected) ir('conversas'); });
 const mesma = (a, b) => a && b && String(a).slice(-8) === String(b).slice(-8) && String(a).slice(0, 4) === String(b).slice(0, 4);
 
 export async function telaConversas(el, wa) {
   raiz = el;
-  pintar(el, h`<div class="pagina">
-    <div class="topo"><h1>Conversas</h1><button class="botao" data-contato>${icone('mais', 'p')}Novo contato</button><button class="botao azul" data-nova>Nova conversa</button></div>
+  if (!solta && estaSolta()) {
+    aberta = null;
+    pintar(el, h`<div class="pagina"><div class="topo"><h1>Conversas</h1></div><div class="vazio">${icone('conversas')}<h2>As conversas estão em outra janela</h2><p>O resto do app continua livre aqui.</p>
+      <div class="pes"><button class="botao azul" data-foco>Ir para a janela</button><button class="botao" data-recolher>Trazer de volta</button></div></div></div>`);
+    $('[data-foco]', el).onclick = () => soltar();
+    $('[data-recolher]', el).onclick = recolher;
+    return;
+  }
+  pintar(el, h`<div class="pagina conversas">
+    <div class="topo"><h1>Conversas</h1>${!solta && h`<button class="botao" data-soltar title="As conversas ficam numa janela própria">${icone('soltar', 'p')}Abrir em janela</button>`}<button class="botao" data-contato>${icone('mais', 'p')}Novo contato</button><button class="botao azul" data-nova>Nova conversa</button></div>
     <div class="duas"><div class="coluna"><div class="rola"><div data-wa>${avisoWa(wa)}</div><div data-lista></div></div></div>
       <div class="coluna" data-conversa></div></div></div>`);
+  if (!solta) $('[data-soltar]', el).onclick = () => { if (soltar(atual)) ir('conversas'); else avisar('O navegador não deixou abrir a janela', true); };
   $('[data-contato]', el).onclick = () => formContato({}, c => { avisar('Contato salvo no WhatsApp'); mostrar(c.telefone); });
   $('[data-nova]', el).onclick = () => agenda(c => mostrar(c.telefone));
   $('[data-lista]', el).onclick = e => { const b = e.target.closest('[data-tel]'); if (b) mostrar(b.dataset.tel); };
@@ -37,6 +55,7 @@ async function buscarLista() {
 async function mostrar(telefone) {
   const minha = ++vez, el = $('[data-conversa]', raiz);
   atual = telefone;
+  $('.conversas', raiz).classList.toggle('lendo', !!telefone);
   $$('[data-tel]', raiz).forEach(b => b.setAttribute('aria-current', mesma(b.dataset.tel, atual)));
   if (!telefone) { aberta = null; return pintar(el, h`<div class="vazio">${icone('conversas')}<h2>Escolha uma conversa</h2><p>Aqui ficam só as conversas com clientes da loja. O resto do WhatsApp continua no celular.</p></div>`); }
   const c = await api('conversas/' + telefone);
@@ -80,7 +99,7 @@ addEventListener('focus', lida);
 function pintarConversa(descer) {
   const c = aberta, topo = $('[data-topo]', raiz), el = $('[data-mensagens]', raiz), abertos = c.tickets.filter(t => t.status !== 'entregue');
   const noFim = descer || el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-  pintar(topo, h`<div class="ficha-conversa"><div class="meio"><h2>${c.salvo || c.cliente || fone(c.telefone)}</h2>
+  pintar(topo, h`<div class="ficha-conversa"><button class="redondo voltar so-estreita" data-voltar aria-label="Voltar para a lista">${icone('seta')}</button><div class="meio"><h2>${c.salvo || c.cliente || fone(c.telefone)}</h2>
       <p>${fone(c.telefone)}${c.salvo ? (c.cliente && c.cliente !== c.salvo ? ` · no ticket: ${c.cliente}` : '') : ' · não está salvo no WhatsApp'}</p></div>
       <button class="botao" data-salvar>${c.salvo ? 'Editar contato' : 'Salvar contato'}</button><button class="botao" data-ticket-novo>Novo ticket</button></div>
     ${abertos.length > 0 && h`<div class="fichas aparelhos-conversa">${abertos.map(t => h`<button data-abrir-ticket="${t.id}">${t.modelo}<small>${NOMES[t.status]}</small></button>`)}</div>`}`);
@@ -92,6 +111,7 @@ function pintarConversa(descer) {
       <small class="hora-msg ${m.minha ? '' : 'dele'}">${m.status === 'falhou' ? h`<span class="atrasado">${m.erro}</span> <button class="link" data-repetir="${m.id}">Reenviar</button>` : h`${horaDe(m.em)}${m.minha && m.status ? ', ' + SITUACAO[m.status] : ''}`}</small>`;
   })}</div>`);
   if (noFim) el.scrollTop = el.scrollHeight;
+  $('[data-voltar]', topo).onclick = () => mostrar(null);
   $('[data-salvar]', topo).onclick = () => formContato({ nome: c.salvo || c.cliente, telefone: c.telefone, editar: !!c.salvo }, () => { avisar('Contato salvo no WhatsApp'); recarregarConversas(); });
   $('[data-ticket-novo]', topo).onclick = () => formulario(null, { nome: c.cliente || c.salvo, telefone: fone(c.telefone) }, c.cliente || c.salvo ? 'modelo' : 'nome');
   $$('[data-abrir-ticket]', topo).forEach(b => { b.onclick = () => abrirTicket(Number(b.dataset.abrirTicket)); });
@@ -100,7 +120,7 @@ function pintarConversa(descer) {
 
 /** Chegou mensagem ou mudou a situação de um envio: o que está sendo digitado não é tocado. */
 export async function recarregarConversas() {
-  if (!raiz?.isConnected) return;
+  if (!raiz?.isConnected || !$('[data-lista]', raiz)) return;
   await buscarLista();
   if (!aberta || !atual) return;
   const minha = vez, c = await api('conversas/' + atual);
@@ -164,12 +184,15 @@ export async function conferirRecados() {
   const { novas, abrir, naoLidas, fora } = await api('conversas/novas');
   const aba = $('[data-aba=conversas]');
   $('.conta', aba)?.remove();
+  if (solta) document.title = (naoLidas ? `(${naoLidas}) ` : '') + 'Conversas · Fernando Cell';
   if (naoLidas) aba.insertAdjacentHTML('beforeend', String(h`<i class="conta" aria-label="${naoLidas} não lidas">${naoLidas}</i>`));
   if (abrir) { api('conversas/mostradas', {}).catch(() => {}); fechar(); if (!$('dialog[open]')) abrirConversa(abrir); return; }
   // Com outra janela na frente, quem avisa é o recado de fora, que aparece por cima dela.
   if (!novas.length || !document.hasFocus() && fora) return;
-  api('conversas/mostradas', {}).catch(() => {});
-  const outras = novas.filter(n => !(raiz?.isConnected && mesma(n.telefone, atual))), n = outras.at(-1);
+  // Com duas janelas abertas, a que está em uso tem a vez, e só quem pega o aviso no servidor mostra e toca.
+  if (!document.hasFocus()) await new Promise(r => setTimeout(r, 300));
+  const { pegas } = await api('conversas/mostradas', {});
+  const outras = pegas.filter(n => !(raiz?.isConnected && mesma(n.telefone, atual))), n = outras.at(-1);
   if (!n) return;
   fechar();
   recado = document.createElement('aside');

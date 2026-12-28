@@ -2,6 +2,7 @@ import { enableCompileCache } from 'node:module';
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { abrirBanco, copiaDiaria } from './banco.js';
+import { importarSmb } from './smb.js';
 import { criarContatos } from './contatos.js';
 import { criarWhatsApp } from './whatsapp.js';
 import { criarFila } from './fila.js';
@@ -69,6 +70,7 @@ const alarmes = criarAlarmes({
 });
 
 const servidor = criarApp({
+  pasta: PASTA,
   db, contatos, wa, eventos, alarmes, modulos, guardiao, conversas,
   inicio: criarInicio(process.env.FERNANDO_DADOS ? 'FernandoCellTeste' : 'FernandoCell'),
   anexos: criarAnexos({ db, pasta: join(PASTA, 'anexos') }),
@@ -81,6 +83,8 @@ servidor.listen(PORTA, '127.0.0.1', () => {
   fila = criarFila({ db, wa, aoMudar: () => eventos.avisar('envios') });
   modulos.iniciou();
   guardiao.dizer('PRONTO');
+  // Se algo não confere, nada entra e o erro fica registrado; na próxima abertura ele tenta de novo.
+  try { if (importarSmb(db, PASTA)) eventos.avisar('estoque'); } catch (e) { registrar(e); }
   // Primeiro a janela aparece; o trabalho pesado vem depois.
   setTimeout(() => {
     if (saindo) return;

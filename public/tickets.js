@@ -5,6 +5,8 @@ import { galeria } from './anexos.js';
 import { campoPrazo, mudarPrevisao } from './prazo.js';
 import { abrirConversa, formContato } from './conversas.js';
 import { registrarPagamento } from './pagamento.js';
+import { mostrarPecas } from './pecas.js';
+import { fichaVenda, itemVenda } from './vendas.js';
 import { fazerTriagem, resumoTriagem } from './triagem.js';
 
 export const PROBLEMAS = [
@@ -16,14 +18,19 @@ export const selo = s => h`<span class="selo ${s}">${NOMES[s]}</span>`;
 const numero = id => 'Nº ' + String(id).padStart(4, '0');
 export const atrasado = t => t.previsao && t.previsao < Date.now() && ['fila', 'conserto'].includes(t.status);
 
-let dados = { lista: [], mais: false }, limite = 60, filtro = 'abertos', busca = '', atual = null, aberto = null, raiz = null, vez = 0;
+let dados = { lista: [], mais: false }, limite = 60, filtro = 'abertos', busca = '', atual = null, aberto = null, raiz = null, vez = 0, antigo = null;
 
 const EXTRAS = { atrasados: 'Atrasados', 'sem-valor': 'Sem valor' };
-const FILTROS = { abertos: 'Abertos', fila: 'Fila', conserto: 'Conserto', pronto: 'Prontos', entregue: 'Entregues' };
+const FILTROS = { abertos: 'Abertos', fila: 'Fila', conserto: 'Conserto', pronto: 'Prontos', entregue: 'Entregues', antigos: 'SMB' };
 
 export const filtrarPor = s => { filtro = s; busca = ''; atual = aberto = null; };
 const ir = aba => dispatchEvent(new CustomEvent('ir', { detail: aba }));
+/** O ticket escolhido, para a janela de conversas pedir à principal que o mostre. */
+export const escolhido = () => atual;
 export const abrirTicket = id => { filtro = 'abertos'; busca = ''; atual = id; aberto = null; ir('tickets'); };
+
+/** Ordem de serviço que veio do programa antigo: só consulta. */
+export const abrirAntigo = id => { filtro = 'antigos'; busca = ''; antigo = id; ir('tickets'); };
 
 export const buscarTicket = () => { const c = raiz?.isConnected && $('input[type=search]', raiz); if (c) { c.focus(); c.select(); } };
 
@@ -45,7 +52,9 @@ export async function telaTickets(el) {
   $('[data-filtros]', el).onclick = e => {
     const b = e.target.closest('button');
     if (!b) return;
+    const trocou = (filtro === 'antigos') !== (b.dataset.filtro === 'antigos');
     filtro = b.dataset.filtro; limite = 60;
+    if (trocou) tentar(abrir);
     $$('[data-filtro]', el).forEach(x => x.setAttribute('aria-pressed', x === b));
     tentar(buscar);
   };
@@ -54,21 +63,30 @@ export async function telaTickets(el) {
   $('[data-lista]', el).onclick = e => {
     if (e.target.closest('[data-mais]')) { limite += 120; return tentar(buscar); }
     const b = e.target.closest('[data-id]');
-    if (b) { atual = Number(b.dataset.id); lista(); tentar(abrir); }
+    if (b) { if (filtro === 'antigos') antigo = Number(b.dataset.id); else atual = Number(b.dataset.id); lista(); tentar(abrir); }
   };
   await Promise.all([buscar(), abrir()]);
 }
 
 async function buscar() {
-  const minha = ++vez, r = await api(`tickets?filtro=${filtro}&limite=${limite}&q=${encodeURIComponent(busca)}`);
+  const minha = ++vez, resto = `&limite=${limite}&q=${encodeURIComponent(busca)}`, r = await api(filtro === 'antigos' ? 'vendas?filtro=servicos' + resto : `tickets?filtro=${filtro}${resto}`);
   if (minha === vez) { dados = r; lista(); }
 }
 async function abrir() {
+  if (filtro === 'antigos') {
+    const id = antigo, v = id && await api('vendas/' + id).catch(() => null), el = $('[data-ficha]', raiz);
+    if (id !== antigo || filtro !== 'antigos') return;
+    if (!v) return pintar(el, h`<div class="vazio">${icone('tickets')}<h2>Ordens de serviço do SMB</h2><p>São os consertos feitos no programa antigo, só para consulta.</p></div>`);
+    fichaVenda(el, v, h`<button class="botao" data-de-novo>Novo ticket</button>`);
+    $('[data-de-novo]', el).onclick = () => formulario(null, { nome: v.cliente, telefone: v.telefone ? fone(v.telefone) : '', ...(v.situacao === 'aberta' && { modelo: v.aparelho, descricao: [v.problema, v.servico].filter(Boolean).join('\n') }) }, 'modelo');
+    return;
+  }
   const id = atual, t = id && await api('tickets/' + id).catch(() => null);
   if (id === atual) { aberto = t; ficha(); }
 }
 
 function lista() {
+  if (filtro === 'antigos') return pintar($('[data-lista]', raiz), dados.lista.length ? h`<div class="grupo">${dados.lista.map(v => itemVenda(v, antigo))}</div>${dados.mais && h`<button class="botao largo" data-mais>Mostrar mais</button>`}` : h`<p class="nota">${busca.trim() ? 'Nada encontrado para esta busca.' : 'As ordens de serviço do SMB aparecem aqui depois da importação.'}</p>`);
   pintar($('[data-lista]', raiz), dados.lista.length
     ? h`<div class="grupo">${dados.lista.map(t => h`<button class="item" data-id="${t.id}" aria-current="${t.id === atual}">
         <span class="meio"><b>${t.modelo}</b><small>${t.nome} · ${numero(t.id)}</small></span>${atrasado(t) ? h`<span class="selo falhou">Atrasado</span>` : selo(t.status)}</button>`)}</div>
@@ -80,6 +98,7 @@ const recarregar = () => tentar(() => raiz?.isConnected ? Promise.all([buscar(),
 
 function ficha() {
   const el = $('[data-ficha]', raiz), t = aberto;
+  el.onclick = null;
   if (!t) return pintar(el, h`<div class="vazio">${icone('tickets')}<h2>Escolha um ticket</h2><p>Os dados do cliente e do aparelho aparecem aqui.</p></div>`);
   pintar(el, h`<div class="ficha">
     <header><div><h2>${t.modelo}</h2><p>${numero(t.id)} · Entrou ${quando(t.criado_em)}</p></div>
@@ -92,6 +111,7 @@ function ficha() {
       <button class="item" data-pagamento>Pagamento<span class="valor">${t.pago_em ? h`<span class="selo pronto">Recebido ${quando(t.pago_em)}</span>` : t.status === 'entregue' && t.valor === 0 ? 'Sem cobrança' : 'Registrar'}</span>${icone('seta', 'p seta')}</button>
       <button class="item" data-triagem><span class="meio quebra"><b>${t.triagem ? 'Triagem feita' : 'Fazer triagem'}</b><small>${resumoTriagem(t.triagem)}</small></span>${icone('seta', 'p seta')}</button>
     </div>
+    <p class="rotulo">Peças do estoque</p><div class="grupo" data-pecas></div>
     <p class="rotulo">Fotos e vídeos</p><div data-fotos></div>
     <p class="rotulo">Cliente</p>
     <div class="grupo">
@@ -106,6 +126,7 @@ function ficha() {
     ${t.problemas.length > 0 && h`<p class="rotulo">Problema</p><div class="grupo">${t.problemas.map(p => h`<div class="item">${p}</div>`)}</div>`}
     ${t.descricao && h`<p class="rotulo">Descrição</p><div class="grupo descricao">${t.descricao}</div>`}
   </div>`);
+  mostrarPecas($('[data-pecas]', el), t);
   const fotos = $('[data-fotos]', el);
   galeria(fotos, t, l => { t.anexos = l; if (!fotos.isConnected) recarregar(); });
   $$('[data-editar]', el).forEach(b => { b.onclick = () => formulario(t, null, b.classList.contains('item') ? 'valor' : 'nome'); });
@@ -121,7 +142,7 @@ function ficha() {
   $('[data-triagem]', el).onclick = () => fazerTriagem(t, recarregar);
   $('[data-excluir]', el).onclick = async () => {
     const n = t.anexos.length;
-    if (!await perguntar({ titulo: 'Excluir este ticket?', texto: `${t.modelo}, de ${t.nome}${n ? `, com ${n === 1 ? '1 arquivo' : n + ' arquivos'} de foto ou vídeo` : ''}. ${t.pago_em ? ` Os ${reais(t.valor)} recebidos saem do Faturamento.` : ''} Não dá para desfazer.`, sim: 'Excluir', perigo: true })) return;
+    if (!await perguntar({ titulo: 'Excluir este ticket?', texto: `${t.modelo}, de ${t.nome}${n ? `, com ${n === 1 ? '1 arquivo' : n + ' arquivos'} de foto ou vídeo` : ''}. ${t.pago_em ? ` Os ${reais(t.valor)} recebidos saem do Faturamento.` : ''}${$('[data-pecas] [data-tirar]', el) ? ' As peças marcadas continuam fora do estoque: para devolver, tire cada uma antes de excluir.' : ''} Não dá para desfazer.`, sim: 'Excluir', perigo: true })) return;
     await tentar(async () => { pintar(el, ''); await api('tickets/' + t.id, {}, 'DELETE'); atual = null; avisar('Ticket excluído'); });
     recarregar();
   };

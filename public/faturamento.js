@@ -1,5 +1,6 @@
 import { $, $$, api, h, icone, paraCampo, pintar, plural, quando, reais } from './util.js';
-import { abrirTicket, filtrarPor } from './tickets.js';
+import { abrirVenda } from './vendas.js';
+import { abrirAntigo, abrirTicket, filtrarPor } from './tickets.js';
 
 const TIPOS = { dia: 'Dia', semana: 'Semana', mes: 'Mês', ano: 'Ano', periodo: 'Período' };
 const ORDENS = { recentes: 'Mais recentes', maior: 'Maior valor', grupos: 'Somado' };
@@ -99,11 +100,12 @@ function mostrar() {
   const el = $('[data-corpo]', raiz), r = dados, alto = el.scrollTop;
   pintar(el, h`<div class="cartoes">
       <div class="cartao principal"><span>Entrou</span><b>${reais(r.total)}</b><small>${comparar(r)}</small></div>
-      <div class="cartao"><span>Aparelhos pagos</span><b>${r.n}</b><small>${r.n ? `Média de ${reais(r.total / r.n)} cada` : 'Nenhum neste período'}</small></div>
+      <div class="cartao"><span>Vendas e consertos</span><b>${r.n}</b><small>${r.n ? `Média de ${reais(r.total / r.n)} cada` : 'Nenhum neste período'}</small></div>
       <div class="cartao"><span>Falta receber</span><b>${reais(r.prontos.total + r.abertos.total)}</b><small>${reais(r.prontos.total)} já pronto</small></div>
     </div>
     ${r.semValor > 0 && h`<div class="grupo"><button class="item" data-sem-valor><span class="meio quebra"><b>${plural(r.semValor, 'aparelho entregue sem valor', 'aparelhos entregues sem valor')}</b><small>Informe quanto entrou para a conta ficar certa</small></span>${icone('seta', 'p seta')}</button></div>`}
     <div class="grupo grafico" data-grafico></div>
+    ${r.formas.length > 0 && h`<div class="grupo formas-pagas">${r.formas.map(f => h`<div><span>${f.forma}</span><b>${reais(f.total)}</b></div>`)}</div>`}
     <div class="topo-lista"><h2>${ordem === 'grupos' ? SOMADO[r.por] : 'Entradas'}</h2><div class="segmentos curto">${Object.entries(ORDENS).map(([k, n]) => h`<button data-ordem="${k}" aria-pressed="${k === ordem}">${k === 'grupos' ? SOMADO[r.por] : n}</button>`)}</div></div>
     ${ordem === 'grupos' ? somado(r) : entradas(r)}`);
   grafico($('[data-grafico]', el), r);
@@ -112,6 +114,7 @@ function mostrar() {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.ticket) abrirTicket(Number(b.dataset.ticket));
+    if (b.dataset.venda) (b.dataset.os ? abrirAntigo : abrirVenda)(Number(b.dataset.venda));
     if (b.dataset.grupo && r.por !== 'hora') mudar(r.por === 'mes' ? 'mes' : 'dia', Number(b.dataset.grupo));
     if (b.dataset.ordem) { ordem = b.dataset.ordem; guardar('ordem', ordem); buscar(); }
     if ('mais' in b.dataset) { limite += 300; buscar(); }
@@ -119,13 +122,13 @@ function mostrar() {
   };
 }
 
-const entradas = r => r.entradas.length ? h`<div class="grupo">${r.entradas.map(e => h`<button class="item" data-ticket="${e.id}"><span class="meio"><b>${e.modelo}</b><small>${e.nome} · ${quando(e.pago_em)}</small></span>
+const entradas = r => r.entradas.length ? h`<div class="grupo">${r.entradas.map(e => h`<button class="item" ${e.venda ? h`data-venda="${e.id}" data-os="${e.os}"` : h`data-ticket="${e.id}"`}><span class="meio"><b>${e.modelo || e.item || 'Venda'}</b><small>${e.nome && e.nome + ' · '}${quando(e.pago_em)}</small></span>
     <b class="dinheiro">${reais(e.valor)}</b></button>`)}</div>${r.mais && h`<button class="botao largo" data-mais>Mostrar mais</button>`}`
-  : h`<p class="nota">Quando um ticket com valor é entregue ou pago, ele aparece aqui.</p>`;
+  : h`<p class="nota">Vendas e tickets pagos aparecem aqui.</p>`;
 
 function somado(r) {
   const com = r.grupos.filter(g => g.n).reverse();
-  return com.length ? h`<div class="grupo">${com.map(g => h`<button class="item" data-grupo="${g.inicio}" ${r.por === 'hora' && 'disabled'}><span class="meio"><b>${nomeGrupo(g.inicio, r.por)}</b><small>${plural(g.n, 'aparelho', 'aparelhos')}</small></span><b class="dinheiro">${reais(g.total)}</b></button>`)}</div>`
+  return com.length ? h`<div class="grupo">${com.map(g => h`<button class="item" data-grupo="${g.inicio}" ${r.por === 'hora' && 'disabled'}><span class="meio"><b>${nomeGrupo(g.inicio, r.por)}</b><small>${plural(g.n, 'entrada', 'entradas')}</small></span><b class="dinheiro">${reais(g.total)}</b></button>`)}</div>`
     : h`<p class="nota">Nada entrou neste período.</p>`;
 }
 
@@ -154,7 +157,7 @@ function grafico(el, r) {
     const b = e.target.closest('.coluna-barra');
     if (!b) return;
     const g = r.grupos[b.dataset.i], a = el.getBoundingClientRect(), c = b.getBoundingClientRect();
-    pintar(dica, h`<b>${reais(g.total)}</b><span>${nomeGrupo(g.inicio, r.por)}</span>${g.n > 0 && h`<span>${plural(g.n, 'aparelho', 'aparelhos')}</span>`}`);
+    pintar(dica, h`<b>${reais(g.total)}</b><span>${nomeGrupo(g.inicio, r.por)}</span>${g.n > 0 && h`<span>${plural(g.n, 'entrada', 'entradas')}</span>`}`);
     dica.hidden = false;
     dica.style.left = Math.min(a.width - dica.offsetWidth - 8, Math.max(8, c.left - a.left + c.width / 2 - dica.offsetWidth / 2)) + 'px';
   };

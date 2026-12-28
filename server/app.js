@@ -6,8 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { Erro } from './erro.js';
 import { APARELHOS, completarFrase, filtrar, SERVICOS } from './aparelhos.js';
 import { ultimaConferencia } from './conferencia.js';
-import { gravarConfig, lerConfig, lerModelos, textoBusca } from './banco.js';
+import { gravarConfig, lerConfig, lerLoja, lerModelos, textoBusca } from './banco.js';
 import { calcularFaturamento } from './faturamento.js';
+import { criarClientes } from './clientes.js';
+import { criarEstoque } from './estoque.js';
+import { criarTroca } from './troca.js';
+import { criarVendas, FORMAS } from './vendas.js';
 import { configConversas } from './conversas.js';
 import {
   chaveTelefone, COM_PRAZO, cpfValido, frasePrazo, juntar, lerValor, limpar, mensagemEntrada, mensagemPromo, mensagemPronto, MODELOS_PADRAO, normalizarTelefone,
@@ -36,11 +40,12 @@ const texto = (v, max) => String(v ?? '').trim().slice(0, max);
 const embaralhar = (pin, sal = randomBytes(16).toString('hex')) => ({ sal, hash: scryptSync(pin, sal, 32).toString('hex') });
 const confere = (pin, { sal, hash }) => timingSafeEqual(Buffer.from(embaralhar(pin, sal).hash, 'hex'), Buffer.from(hash, 'hex'));
 
-export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, modulos, inicio, conversas, guardiao = { presente: false } }) {
+export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, modulos, inicio, conversas, pasta, guardiao = { presente: false } }) {
   const sessoes = new Set();
   let mexendo = 0, pausado = false;
   let erros = 0, bloqueadoAte = 0;
 
+  const clientes = criarClientes({ db, falhar, texto, eventos, contatos }), estoque = criarEstoque({ db, falhar, texto, eventos });
   const modelos = () => lerModelos(db);
   const recusou = tel => !!db.prepare('SELECT 1 FROM sem_promocao WHERE chave = ?').get(chaveTelefone(tel));
   /** Os aparelhos deixados juntos, se o contato continua sendo o mesmo. */
@@ -220,6 +225,7 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       const por = c => { const k = chaveTelefone(c.telefone); if (!vistos.has(k) && bate(c)) vistos.set(k, c); };
       db.prepare("SELECT nome, telefone, cpf FROM tickets WHERE busca LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 200").all(`%${(n || q).replace(/[\\%_]/g, '\\$&')}%`).forEach(por);
       if (vistos.size < 8) db.prepare("SELECT nome, telefone, '' AS cpf FROM agendamentos WHERE telefone != '' ORDER BY id DESC LIMIT 500").all().forEach(por);
+      if (vistos.size < 8) db.prepare("SELECT nome, telefone, cpf FROM clientes WHERE ativo = 1 AND telefone != '' AND busca LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 200").all(`%${(n || q).replace(/[\\%_]/g, '\\$&')}%`).forEach(por);
       return [...vistos.values()].slice(0, 8);
     },
     // Só sugestões. Os aparelhos e serviços que a loja mais atende vêm primeiro.
@@ -259,6 +265,7 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
         ids = fichas.map(x => Number(por.run(...x, agora, agora).lastInsertRowid));
         if (ids.length > 1) for (const id of ids) db.prepare('UPDATE tickets SET grupo = ? WHERE id = ?').run(ids[0], id);
         if (ag) db.prepare("UPDATE agendamentos SET status = 'chegou', ticket_id = ? WHERE id = ?").run(ids[0], ag.id);
+        clientes.garantir(contato);
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       // O ticket já está salvo: se a mensagem não puder sair, isso é avisado e não vira erro.
@@ -270,9 +277,10 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       return { ...verTicket(ticket(ids[0])), ids, aviso };
     },
     'PUT /api/tickets/:id': ({ id, corpo }) => {
-      ticket(id);
+      const antes = ticket(id);
       db.prepare('UPDATE tickets SET nome = ?, cpf = ?, telefone = ?, modelo = ?, problemas = ?, descricao = ?, valor = ?, previsao = ?, busca = ?, atualizado_em = ? WHERE id = ?')
         .run(...lerTicket(corpo), Date.now(), id);
+      clientes.corrigir(antes, lerContato(corpo));
       acertarRecebido(id);
       return verTicket(ticket(id));
     },
@@ -291,7 +299,8 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       if (corpo.recebido && valor == null) falhar('Informe o valor. Se não foi cobrado, escreva 0.');
       const em = corpo.recebido && valor ? instante(corpo.em) : null;
       if (em > Date.now() + 60_000) falhar('A data do recebimento ainda não chegou');
-      db.prepare('UPDATE tickets SET valor = ?, pago_em = ?, pago_auto = 0, atualizado_em = ? WHERE id = ?').run(valor, em, Date.now(), id);
+      if (corpo.forma && !FORMAS.includes(corpo.forma)) falhar('Escolha a forma de pagamento');
+      db.prepare('UPDATE tickets SET valor = ?, pago_em = ?, pago_auto = 0, pagamento = ?, atualizado_em = ? WHERE id = ?').run(valor, em, em ? corpo.forma ?? '' : '', Date.now(), id);
       eventos.avisar('faturamento');
       return verTicket(ticket(id));
     },
@@ -389,7 +398,7 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
 
     'GET /api/conversas': () => ({ lista: conversas.lista(), naoLidas: conversas.naoLidas() }),
     'GET /api/conversas/novas': () => ({ ...conversas.novas(), naoLidas: conversas.naoLidas(), fora: guardiao.presente }),
-    'POST /api/conversas/mostradas': () => { conversas.mostradas(); return {}; },
+    'POST /api/conversas/mostradas': () => ({ pegas: conversas.mostradas() }),
     'GET /api/conversas/config': () => ({ ...configConversas(db), rapidas: lerConfig(db, 'rapidas') ?? RAPIDAS }),
     'PUT /api/conversas/config': ({ corpo }) => {
       const c = configConversas(db);
@@ -445,6 +454,9 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
     },
     'GET /api/promocoes/:id/imagem': ({ id }) => ({ jpeg: promocao(id, 'imagem').imagem ?? falhar('Sem imagem', 404) }),
 
+    // O que sai no papel: endereço no alto e garantia embaixo.
+    'GET /api/loja': () => lerLoja(db),
+    'PUT /api/loja': ({ corpo }) => { gravarConfig(db, 'loja', { dados: texto(corpo.dados, 500), garantia: texto(corpo.garantia, 1500) }); return lerLoja(db); },
     'GET /api/modelos': () => ({ atual: modelos(), padrao: MODELOS_PADRAO }),
     'PUT /api/modelos': ({ corpo }) => {
       const m = modelos();
@@ -462,6 +474,10 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
     'POST /api/alarmes/mostrado': () => { alarmes.mostrado(); return {}; },
     'POST /api/alarmes/entendi': () => { alarmes.entendi(); return {}; },
     'POST /api/alarmes/adiar': () => { alarmes.adiar(); return {}; },
+
+    ...estoque.rotas, ...clientes.rotas,
+    ...criarVendas({ db, falhar, texto, eventos, clientes, estoque }),
+    ...criarTroca({ db, falhar, texto, eventos, estoque, pasta }),
 
     'GET /api/wa': () => wa.estado(),
     'POST /api/wa/conectar': () => { wa.conectar(); return {}; },
@@ -494,12 +510,12 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
     return {};
   };
 
-  async function lerCorpo(req) {
+  async function lerCorpo(req, limite = 4e6) {
     if (!/^application\/json/.test(req.headers['content-type'] ?? '')) falhar('Formato inválido', 415);
     const partes = [];
     let n = 0;
     for await (const p of req) {
-      if ((n += p.length) > 4e6) falhar('Arquivo grande demais', 413);
+      if ((n += p.length) > limite) falhar('Arquivo grande demais', 413);
       partes.push(p);
     }
     let c;
@@ -519,7 +535,7 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       if (!logado) falhar('Entre com o código', 401);
       return anexos.receber(req, ticket(Number(envio[1])));
     }
-    const corpo = req.method === 'GET' ? {} : await lerCorpo(req);
+    const corpo = req.method === 'GET' ? {} : await lerCorpo(req, logado && url.pathname === '/api/importar' ? 2e8 : undefined);
     if (rota === 'POST /api/configurar') {
       if (lerConfig(db, 'pin')) falhar('O código já foi criado', 409);
       gravarConfig(db, 'pin', embaralhar(lerPin(corpo.pin)));
@@ -542,7 +558,7 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       if (!m) continue;
       const resposta = await r.fn({ id: m[1] && Number(m[1]), corpo, busca: url.searchParams });
       // Qualquer mudança em ticket, agenda ou previsão passa por aqui.
-      if (req.method !== 'GET' && !/^\/api\/(alarmes\/|conversas|contatos|rascunhos|manutencao|encerrar)/.test(url.pathname)) alarmes.sincronizar();
+      if (req.method !== 'GET' && !/^\/api\/(alarmes\/|estoque|vendas|pessoas|importar|smb|conversas|contatos|rascunhos|manutencao|encerrar)/.test(url.pathname)) alarmes.sincronizar();
       return resposta;
     }
     falhar('Não encontrado', 404);

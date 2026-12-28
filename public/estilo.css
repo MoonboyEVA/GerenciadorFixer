@@ -93,7 +93,7 @@ button:disabled { opacity: .4; cursor: default; }
   background: var(--grupo); border: 1px solid var(--linha); border-radius: 32px;
 }
 #abas button {
-  width: clamp(70px, 8.5vw, 88px); padding: 6px 0 5px; border-radius: 26px; color: var(--suave);
+  width: clamp(64px, 7.6vw, 86px); padding: 6px 0 5px; border-radius: 26px; color: var(--suave);
   display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 11px; font-weight: 500;
 }
 #abas button:hover { color: var(--texto); }
@@ -452,6 +452,61 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
 .hora-msg .atrasado { color: var(--vermelho); }
 .hora-msg .link { padding: 0 4px; }
 .data-conversa { align-self: center; font-size: 12px; font-weight: 500; color: var(--suave); padding: 16px 0 4px; }
+.escolhas-lista { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: -4px 0 4px; }
+.escolhas-lista select { min-width: 0; height: 40px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--campo); color: var(--texto); font: inherit; font-size: 14px; }
+.escolhas-lista select:focus-visible { outline: 2px solid var(--azul-texto); }
+.dinheiro { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.balcao { grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); }
+.busca.grande input { height: 50px; font-size: 17px; }
+.linha-venda { gap: 10px; }
+.linha-venda input { background: none; border: 0; outline: 0; color: inherit; font: inherit; text-align: right; }
+.linha-venda .meio input { width: 100%; text-align: left; font-weight: 600; flex: none; }
+.linha-venda small.atrasado { color: var(--vermelho); }
+.contador { display: flex; align-items: center; gap: 4px; }
+.contador b { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
+.contador .redondo { width: 34px; height: 34px; }
+.linha-venda .pequeno { width: 30px; height: 30px; color: var(--suave); background: none; }
+.preco { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--campo); color: var(--suave); font-size: 13px; }
+.item .preco input { width: 62px; flex: none; color: var(--texto); font-size: 15px; }
+.preco:focus-within { outline: 2px solid var(--azul-texto); }
+.preco input.ruim { color: var(--vermelho); }
+.linha-venda .dinheiro { min-width: 86px; text-align: right; }
+.vazio.curto { height: auto; padding: 60px 0 30px; }
+.total { padding: 14px 16px; }
+.total span { display: block; font-size: 13px; color: var(--suave); }
+b.grande { font-size: 40px; line-height: 1.15; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.pronta { padding: 24px 16px; text-align: center; }
+.pronta p { color: var(--suave); }
+.pronta .troco { margin-top: 10px; font-size: 20px; color: var(--verde-texto); }
+.nota.destaque { font-size: 18px; font-weight: 600; color: var(--verde-texto); }
+[data-conta]:empty { display: none; }
+[data-conta] { margin: -14px 0 16px; }
+.pes.dois { display: grid; grid-template-columns: 1fr 1fr; }
+.pes.dois + * { margin-top: 12px; }
+.botao.largo + .pes.dois { margin-top: 12px; }
+.link.centro { display: block; margin: 8px auto; }
+.conteudo.alto { min-height: 420px; }
+.formas-pagas { display: flex; flex-wrap: wrap; padding: 6px 4px; }
+.formas-pagas div { flex: 1 1 120px; padding: 8px 14px; }
+.formas-pagas span { display: block; font-size: 13px; color: var(--suave); }
+.formas-pagas b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.resumo-lista { padding: 4px 4px 10px; }
+.apagado { opacity: .5; }
+.saldo { padding: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+.saldo span { display: block; font-size: 13px; color: var(--suave); }
+.saldo b { font-size: 44px; line-height: 1.1; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.saldo b.falhou { color: var(--vermelho); } .saldo b.conserto { color: var(--azul-texto); } .saldo b.pronto { color: var(--verde-texto); }
+.so-estreita { display: none; }
+.solta #abas { display: none; }
+.solta .pagina { padding: 18px 22px 16px; max-width: none; }
+.solta .duas { grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 720px) {
+  .conversas .duas { grid-template-columns: minmax(0, 1fr); }
+  .conversas.lendo .duas > :first-child, .conversas:not(.lendo) .duas > :last-child { display: none; }
+  .conversas.lendo > .topo { display: none; }
+  .so-estreita { display: grid; flex: none; }
+  .ficha-conversa .botao { padding: 0 13px; font-size: 13px; }
+}
 .rapidas { flex-wrap: nowrap; overflow-x: auto; margin: 6px 0 8px; scrollbar-width: none; flex: none; }
 .rapidas button { flex: none; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 34px; font-size: 13px; }
 .compor { display: flex; align-items: flex-end; gap: 10px; padding-bottom: 4px; }
@@ -500,9 +555,27 @@ button.item:hover > .seta { translate: 4px 0; }
   .comprovante header { display: flex; align-items: center; gap: 14px; padding-bottom: 12px; border-bottom: 1px solid #000; }
   .comprovante img { width: 56px; height: 56px; }
   .comprovante h1 { font-size: 18pt; }
+  .comprovante h1, .comprovante h1 + p { white-space: nowrap; }
   .comprovante table { width: 100%; border-collapse: collapse; margin-top: 10px; }
   .comprovante th, .comprovante td { text-align: left; padding: 7px 0; border-bottom: 1px solid #bbb; font-weight: 400; vertical-align: top; }
   .comprovante th { width: 34%; font-weight: 600; }
+  .comprovante .itens td:last-child, .comprovante .itens th:last-child { text-align: right; white-space: nowrap; padding-right: 2px; }
+  .comprovante .pago { margin-top: 12px; }
+  .comprovante td, .comprovante p { overflow-wrap: anywhere; }
+  .comprovante .dados { margin-left: auto; text-align: right; font-size: 9pt; line-height: 1.4; white-space: pre-line; }
+  .comprovante .garantia { margin-top: 16px; font-size: 10pt; line-height: 1.4; white-space: pre-line; }
+  .comprovante tr, .garantia, .assinaturas { break-inside: avoid; }
   .assinaturas { display: flex; gap: 40px; margin-top: 70px; }
   .assinaturas span { flex: 1; border-top: 1px solid #000; padding-top: 6px; text-align: center; }
+}
+/* Impressora de cupom, com papel de 58 ou 80 mm */
+@media print and (max-width: 90mm) {
+  @page { margin: 3mm; }
+  .comprovante { font-size: 9pt; }
+  .comprovante header { flex-wrap: wrap; gap: 8px; }
+  .comprovante img { width: 36px; height: 36px; }
+  .comprovante h1 { font-size: 13pt; }
+  .comprovante .dados { margin: 0; text-align: left; font-size: 8pt; }
+  .comprovante .garantia { font-size: 8pt; }
+  .assinaturas { flex-direction: column; margin-top: 50px; gap: 50px; }
 }

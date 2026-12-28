@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync } from 'node:zlib';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { limpar, MODELOS_PADRAO } from './regras.js';
@@ -94,6 +95,53 @@ function atualizar(db, pasta) {
       COMMIT`);
   }
   if (versao < 5) paraFaturamento(db);
+  if (versao < 6) {
+    // Estoque, vendas e clientes. O que veio do programa antigo tem smb preenchido; smb_arquivo guarda cada tabela dele inteira, para nada se perder.
+    // Vendas feitas aqui começam em 1000001 e códigos de produto em 5001, para nunca trombar com os do SMB.
+    db.exec(`BEGIN;
+      CREATE TABLE produtos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, codigo INTEGER NOT NULL UNIQUE, barras TEXT NOT NULL DEFAULT '',
+        nome TEXT NOT NULL, grupo TEXT NOT NULL, marca TEXT NOT NULL DEFAULT '', fornecedor TEXT NOT NULL DEFAULT '',
+        preco INTEGER NOT NULL DEFAULT 0, estoque INTEGER NOT NULL DEFAULT 0, minimo INTEGER NOT NULL DEFAULT 0,
+        servico INTEGER NOT NULL DEFAULT 0, ativo INTEGER NOT NULL DEFAULT 1, smb INTEGER NOT NULL DEFAULT 0, mexido INTEGER NOT NULL DEFAULT 0,
+        busca TEXT NOT NULL, criado_em INTEGER NOT NULL, atualizado_em INTEGER NOT NULL
+      );
+      CREATE INDEX produtos_barras ON produtos (barras) WHERE barras != '';
+      CREATE TABLE clientes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, smb INTEGER UNIQUE, nome TEXT NOT NULL, telefone TEXT NOT NULL DEFAULT '', cpf TEXT NOT NULL DEFAULT '', obs TEXT NOT NULL DEFAULT '',
+        ativo INTEGER NOT NULL DEFAULT 1, mexido INTEGER NOT NULL DEFAULT 0, busca TEXT NOT NULL, criado_em INTEGER NOT NULL, atualizado_em INTEGER NOT NULL
+      );
+      CREATE INDEX clientes_telefone ON clientes (telefone);
+      CREATE TABLE vendas (
+        id INTEGER PRIMARY KEY, smb INTEGER NOT NULL DEFAULT 0, numero TEXT NOT NULL, em INTEGER NOT NULL, situacao TEXT NOT NULL, valor INTEGER NOT NULL, desconto INTEGER NOT NULL DEFAULT 0, troco INTEGER NOT NULL DEFAULT 0,
+        pagamento TEXT NOT NULL DEFAULT '', cliente_id INTEGER REFERENCES clientes (id) ON DELETE SET NULL, cliente TEXT NOT NULL DEFAULT '', telefone TEXT NOT NULL DEFAULT '',
+        os INTEGER, aparelho TEXT NOT NULL DEFAULT '', problema TEXT NOT NULL DEFAULT '', servico TEXT NOT NULL DEFAULT '', usuario TEXT NOT NULL DEFAULT '', busca TEXT NOT NULL, cancelada_em INTEGER,
+        chave TEXT UNIQUE -- a mesma venda enviada duas vezes conta uma vez só
+      );
+      CREATE INDEX vendas_em ON vendas (em);
+      CREATE INDEX vendas_cliente ON vendas (cliente_id);
+      CREATE TABLE venda_itens (
+        id INTEGER PRIMARY KEY, venda_id INTEGER NOT NULL REFERENCES vendas (id) ON DELETE CASCADE,
+        codigo INTEGER NOT NULL, nome TEXT NOT NULL, qtd REAL NOT NULL, unitario INTEGER NOT NULL, total INTEGER NOT NULL
+      );
+      CREATE INDEX venda_itens_venda ON venda_itens (venda_id);
+      CREATE INDEX venda_itens_codigo ON venda_itens (codigo);
+      CREATE TABLE venda_pagamentos (venda_id INTEGER NOT NULL REFERENCES vendas (id) ON DELETE CASCADE, forma TEXT NOT NULL, valor INTEGER NOT NULL);
+      CREATE INDEX venda_pagamentos_venda ON venda_pagamentos (venda_id);
+      CREATE TABLE estoque_mov (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, produto_id INTEGER NOT NULL REFERENCES produtos (id) ON DELETE CASCADE,
+        tipo TEXT NOT NULL, qtd INTEGER NOT NULL, saldo INTEGER, obs TEXT NOT NULL DEFAULT '', em INTEGER NOT NULL, smb INTEGER NOT NULL DEFAULT 0,
+        venda_id INTEGER REFERENCES vendas (id) ON DELETE SET NULL, ticket_id INTEGER REFERENCES tickets (id) ON DELETE SET NULL
+      );
+      CREATE INDEX estoque_mov_produto ON estoque_mov (produto_id, em);
+      CREATE INDEX estoque_mov_ticket ON estoque_mov (ticket_id) WHERE ticket_id IS NOT NULL;
+      CREATE INDEX estoque_mov_venda ON estoque_mov (venda_id) WHERE venda_id IS NOT NULL;
+      CREATE TABLE smb_arquivo (tabela TEXT PRIMARY KEY, linhas INTEGER NOT NULL, dados BLOB NOT NULL);
+      ALTER TABLE tickets ADD COLUMN pagamento TEXT NOT NULL DEFAULT '';
+      INSERT INTO clientes (nome, telefone, cpf, busca, criado_em, atualizado_em) SELECT nome, telefone, cpf, lower(nome) || ' ' || cpf || ' ' || telefone, criado_em, atualizado_em FROM tickets WHERE id IN (SELECT max(id) FROM tickets GROUP BY telefone);
+      PRAGMA user_version = 6;
+      COMMIT`);
+  }
 }
 
 /** pago_em: quando o dinheiro entrou. pago_auto: marcado sozinho pela entrega, e desfeito junto com ela. */
@@ -167,6 +215,16 @@ export const lerConfig = (db, chave) => {
 
 /** Os textos das mensagens, com o que foi mudado em Ajustes. */
 export const lerModelos = db => ({ ...MODELOS_PADRAO, ...lerConfig(db, 'modelos') });
+
+/** Os dados da loja para o papel impresso. Enquanto ninguém escreve em Ajustes, valem os que vieram do SMB. */
+export function lerLoja(db) {
+  const minha = lerConfig(db, 'loja');
+  if (minha) return minha;
+  const l = db.prepare("SELECT dados FROM smb_arquivo WHERE tabela = 'Tbl_Cad_Empresa'").get(), e = l ? JSON.parse(gunzipSync(l.dados))[0] ?? {} : {};
+  const linhas = v => String(v ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  // O nome já vai grande no alto da folha.
+  return { dados: linhas(e.Cadastro_Empresa).filter(x => !/^fernando\s*cell$/i.test(x)).join('\n'), garantia: linhas(e.Dados_os).join('\n') };
+}
 
 export const gravarConfig = (db, chave, valor) =>
   db.prepare('INSERT INTO config VALUES (?, ?) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor')

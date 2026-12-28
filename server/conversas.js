@@ -17,7 +17,7 @@ export function criarConversas({ db, contatos, wa, aoMudar, aoAvisarFora = () =>
   /** O telefone do jeito que está no cadastro, ou null se não é cliente. */
   function conhecido(tel) {
     const [a, b] = variantesTelefone(tel);
-    for (const tabela of ['tickets', 'agendamentos', 'envios']) {
+    for (const tabela of ['tickets', 'agendamentos', 'envios', 'clientes']) {
       const l = db.prepare(`SELECT telefone FROM ${tabela} WHERE telefone IN (?, ?) ORDER BY id DESC LIMIT 1`).get(a, b);
       if (l) return l.telefone;
     }
@@ -25,7 +25,7 @@ export function criarConversas({ db, contatos, wa, aoMudar, aoAvisarFora = () =>
   }
   const nomes = tel => {
     const [a, b] = variantesTelefone(tel), salvo = contatos.nome(tel);
-    return { salvo, cliente: db.prepare('SELECT nome FROM tickets WHERE telefone IN (?, ?) ORDER BY id DESC LIMIT 1').get(a, b)?.nome ?? '' };
+    return { salvo, cliente: db.prepare('SELECT nome FROM tickets WHERE telefone IN (?, ?) ORDER BY id DESC LIMIT 1').get(a, b)?.nome ?? db.prepare('SELECT nome FROM clientes WHERE telefone IN (?, ?) ORDER BY id DESC LIMIT 1').get(a, b)?.nome ?? '' };
   };
   const linha = chave => db.prepare('SELECT * FROM conversas WHERE chave = ?').get(chave);
 
@@ -103,7 +103,7 @@ export function criarConversas({ db, contatos, wa, aoMudar, aoAvisarFora = () =>
     },
     /** Avisos ainda não mostrados. Quem mostra confirma, senão aparece o aviso de fora. */
     novas: () => ({ novas, abrir }),
-    mostradas() { clearTimeout(espera); novas = []; abrir = null; },
+    mostradas() { const pegas = novas; clearTimeout(espera); novas = []; abrir = null; return pegas; },
     /** Clicou em Abrir no aviso de fora: a janela vai direto para a conversa mais recente. */
     pedirAbertura() { abrir = db.prepare('SELECT telefone FROM conversas WHERE nao_lidas > 0 ORDER BY ultima_em DESC LIMIT 1').get()?.telefone ?? null; aoMudar(); },
     encerrar() { clearTimeout(espera); },
