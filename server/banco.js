@@ -142,6 +142,10 @@ function atualizar(db, pasta) {
       PRAGMA user_version = 6;
       COMMIT`);
   }
+  // Porcentagem somada às peças na conta do valor do serviço.
+  if (versao < 7) db.exec('BEGIN; ALTER TABLE tickets ADD COLUMN acrescimo REAL; PRAGMA user_version = 7; COMMIT');
+  // Ou a mão de obra em valor fixo: o técnico escolhe um dos dois.
+  if (versao < 8) db.exec('BEGIN; ALTER TABLE tickets ADD COLUMN mao_obra INTEGER; PRAGMA user_version = 8; COMMIT');
 }
 
 /** pago_em: quando o dinheiro entrou. pago_auto: marcado sozinho pela entrega, e desfeito junto com ela. */

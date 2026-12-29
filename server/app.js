@@ -8,6 +8,7 @@ import { APARELHOS, completarFrase, filtrar, SERVICOS } from './aparelhos.js';
 import { ultimaConferencia } from './conferencia.js';
 import { gravarConfig, lerConfig, lerLoja, lerModelos, textoBusca } from './banco.js';
 import { calcularFaturamento } from './faturamento.js';
+import { transacao } from './busca.js';
 import { criarClientes } from './clientes.js';
 import { criarEstoque } from './estoque.js';
 import { criarTroca } from './troca.js';
@@ -40,7 +41,7 @@ const texto = (v, max) => String(v ?? '').trim().slice(0, max);
 const embaralhar = (pin, sal = randomBytes(16).toString('hex')) => ({ sal, hash: scryptSync(pin, sal, 32).toString('hex') });
 const confere = (pin, { sal, hash }) => timingSafeEqual(Buffer.from(embaralhar(pin, sal).hash, 'hex'), Buffer.from(hash, 'hex'));
 
-export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, modulos, inicio, conversas, pasta, guardiao = { presente: false } }) {
+export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, modulos, inicio, conversas, pasta, guardiao = { presente: false }, copia }) {
   const sessoes = new Set();
   let mexendo = 0, pausado = false;
   let erros = 0, bloqueadoAte = 0;
@@ -50,7 +51,7 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
   const recusou = tel => !!db.prepare('SELECT 1 FROM sem_promocao WHERE chave = ?').get(chaveTelefone(tel));
   /** Os aparelhos deixados juntos, se o contato continua sendo o mesmo. */
   const deixadosJuntos = t => t.grupo ? db.prepare('SELECT id, modelo, status, previsao FROM tickets WHERE grupo = ? AND telefone = ? ORDER BY id').all(t.grupo, t.telefone) : [t];
-  const verTicket = ({ busca, ...t }) => ({ ...t, junto: deixadosJuntos(t).filter(x => x.id !== t.id).map(({ id, modelo, status, previsao }) => ({ id, modelo, status, previsao })), contato: contatos.nome(t.telefone), problemas: JSON.parse(t.problemas), triagem: t.triagem ? JSON.parse(t.triagem) : null, anexos: anexos.listar(t.id) });
+  const verTicket = ({ busca, ...t }) => ({ ...t, junto: deixadosJuntos(t).filter(x => x.id !== t.id).map(({ id, modelo, status, previsao }) => ({ id, modelo, status, previsao })), pecas: estoque.pecasDe(t.id), contato: contatos.nome(t.telefone), problemas: JSON.parse(t.problemas), triagem: t.triagem ? JSON.parse(t.triagem) : null, anexos: anexos.listar(t.id) });
   const agendamento = id => db.prepare('SELECT * FROM agendamentos WHERE id = ?').get(id) ?? falhar('Agendamento não encontrado', 404);
   const instante = v => Number.isSafeInteger(v) && v > 0 && v < 4e12 ? v : falhar('Escolha o dia e a hora');
   const lerPrevisao = v => v == null || v === '' ? null : instante(v);
@@ -74,6 +75,23 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
     const valor = lerValor(c.valor);
     if (valor === undefined) falhar('Valor inválido. Exemplo: 150 ou 150,50');
     return [nome, cpf, telefone, modelo, JSON.stringify(problemas), descricao, valor, lerPrevisao(c.previsao), textoBusca({ nome, modelo, cpf, telefone })];
+  }
+
+  /** "15" ou "12,5" por cento. Vazio = sem acréscimo. */
+  function lerAcrescimo(v) {
+    const t = String(v ?? '').replace(/%|\s/g, '').replace(',', '.');
+    if (!t) return null;
+    return /^\d{1,4}(\.\d{1,2})?$/.test(t) && Number(t) <= 1000 ? Number(t) || null : falhar('Porcentagem inválida. Use de 0 a 1000.');
+  }
+  /** Peças e porcentagem da ficha, dentro da transação de quem chama. Quem não manda os campos não mexe neles. */
+  function gravarPecas(id, c) {
+    if ('acrescimo' in c) db.prepare('UPDATE tickets SET acrescimo = ? WHERE id = ?').run(lerAcrescimo(c.acrescimo), id);
+    if ('mao_obra' in c) {
+      const mao = typeof c.mao_obra === 'number' ? c.mao_obra : lerValor(c.mao_obra);
+      if (mao === undefined || !(mao === null || Number.isSafeInteger(mao) && mao >= 0)) falhar('Mão de obra inválida. Exemplo: 150 ou 150,50');
+      db.prepare('UPDATE tickets SET mao_obra = ? WHERE id = ?').run(mao || null, id);
+    }
+    if (c.pecas) estoque.acertarPecas(id, c.pecas, !!c.semEstoque);
   }
 
   function lerAgendamento(c) {
@@ -211,7 +229,7 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       const n = Object.fromEntries(db.prepare("SELECT status, count(*) n FROM tickets WHERE status != 'entregue' GROUP BY status").all().map(l => [l.status, l.n]));
       return {
         atrasados: db.prepare("SELECT count(*) n FROM tickets WHERE previsao < ? AND status IN ('fila', 'conserto')").get(Date.now()).n,
-        fila: n.fila ?? 0, conserto: n.conserto ?? 0, pronto: n.pronto ?? 0,
+        copiaAtrasada: copia?.atraso() ?? 0, fila: n.fila ?? 0, conserto: n.conserto ?? 0, pronto: n.pronto ?? 0,
         agenda: db.prepare("SELECT id, inicio, nome, modelo, servico FROM agendamentos WHERE inicio >= ? AND inicio < ? AND status = 'marcado' ORDER BY inicio").all(hoje, fim),
       };
     },
@@ -246,6 +264,11 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       return {};
     },
 
+    'GET /api/copia': () => copia?.estado() ?? { ligada: false },
+    'GET /api/copia/discos': () => copia?.discos() ?? [],
+    'POST /api/copia': async ({ corpo }) => { await copia.ligar(String(corpo.disco ?? '')); return copia.estado(); },
+    'POST /api/copia/agora': async () => { if (!await copia.fazer()) falhar((await copia.estado()).erro || 'O pendrive da cópia não está conectado', 409); return copia.estado(); },
+    'DELETE /api/copia': () => { copia.desligar(); return {}; },
     'GET /api/manutencao': async () => ({ conferencia: ultimaConferencia(db), modulos: modulos.estado(), inicio: await inicio.estado(), guardiao: guardiao.presente }),
     'POST /api/manutencao/verificar': () => { modulos.verificar(); return {}; },
     'PUT /api/manutencao/inicio': async ({ corpo }) => { await inicio.mudar(!!corpo.ligado); return inicio.estado(); },
@@ -263,11 +286,15 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       db.exec('BEGIN');
       try {
         ids = fichas.map(x => Number(por.run(...x, agora, agora).lastInsertRowid));
+        varios.forEach((a, i) => {
+          try { gravarPecas(ids[i], { ...a, semEstoque: corpo.semEstoque }); } catch (e) { throw varios.length > 1 && e instanceof Erro ? new Erro(e.status, `Aparelho ${i + 1}: ${e.message}`) : e; }
+        });
         if (ids.length > 1) for (const id of ids) db.prepare('UPDATE tickets SET grupo = ? WHERE id = ?').run(ids[0], id);
         if (ag) db.prepare("UPDATE agendamentos SET status = 'chegou', ticket_id = ? WHERE id = ?").run(ids[0], ag.id);
         clientes.garantir(contato);
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
+      if (varios.some(a => a.pecas?.length)) estoque.mudou();
       // O ticket já está salvo: se a mensagem não puder sair, isso é avisado e não vira erro.
       let aviso = null;
       if (corpo.avisar) try { enviar({ tipo: 'entrada', destinos: [{ ticketId: ids[0] }] }); aviso = 'enviando'; } catch (e) {
@@ -277,10 +304,14 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       return { ...verTicket(ticket(ids[0])), ids, aviso };
     },
     'PUT /api/tickets/:id': ({ id, corpo }) => {
-      const antes = ticket(id);
-      db.prepare('UPDATE tickets SET nome = ?, cpf = ?, telefone = ?, modelo = ?, problemas = ?, descricao = ?, valor = ?, previsao = ?, busca = ?, atualizado_em = ? WHERE id = ?')
-        .run(...lerTicket(corpo), Date.now(), id);
-      clientes.corrigir(antes, lerContato(corpo));
+      const antes = ticket(id), campos = lerTicket(corpo);
+      transacao(db, () => {
+        gravarPecas(id, corpo);
+        db.prepare('UPDATE tickets SET nome = ?, cpf = ?, telefone = ?, modelo = ?, problemas = ?, descricao = ?, valor = ?, previsao = ?, busca = ?, atualizado_em = ? WHERE id = ?')
+          .run(...campos, Date.now(), id);
+        clientes.corrigir(antes, lerContato(corpo));
+      });
+      if (corpo.pecas) estoque.mudou();
       acertarRecebido(id);
       return verTicket(ticket(id));
     },
@@ -323,8 +354,13 @@ export function criarApp({ db, contatos, wa, fila, eventos, anexos, alarmes, mod
       return verTicket(ticket(id));
     },
     'DELETE /api/tickets/:id': async ({ id }) => {
-      ticket(id);
-      db.prepare('DELETE FROM tickets WHERE id = ?').run(id);
+      const t = ticket(id), pecas = estoque.pecasDe(id);
+      transacao(db, () => {
+        // Conserto que não aconteceu: as peças voltam. Se já foi entregue, elas foram usadas de verdade.
+        if (t.status !== 'entregue') for (const p of pecas) estoque.mexer(p.id, 'devolucao', p.qtd, { obs: 'Ticket ' + id + ' excluído' });
+        db.prepare('DELETE FROM tickets WHERE id = ?').run(id);
+      });
+      if (pecas.length) estoque.mudou();
       eventos.avisar('faturamento');
       await anexos.apagarTicket(id);
       return {};

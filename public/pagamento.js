@@ -1,14 +1,12 @@
 import { FORMAS } from './vendas.js';
-import { $, $$, api, avisar, folha, h, paraCampo, reais } from './util.js';
-
-const campo = v => v == null ? '' : (v / 100).toFixed(2).replace('.', ',');
+import { $, $$, api, avisar, campoReais, folha, h, paraCampo, reais } from './util.js';
 
 /** Registra ou corrige o que entrou por um ticket. */
 export function registrarPagamento(t, aoSalvar) {
   const pago = !!t.pago_em, entregue = t.status === 'entregue';
   const d = folha(h`<form novalidate><div class="barra"><button type="button" class="link" data-fechar>${entregue && !pago ? 'Agora não' : 'Cancelar'}</button><h2>${pago ? 'Pagamento' : 'Quanto entrou?'}</h2><button class="link forte">Salvar</button></div>
     <div class="conteudo"><p class="erro" role="alert"></p><p class="rotulo">${t.modelo}, de ${t.nome}</p>
-      <div class="grupo"><label class="item">Valor recebido<input name="valor" value="${campo(t.valor)}" placeholder="R$" inputmode="decimal" autocomplete="off" maxlength="14" autofocus></label>
+      <div class="grupo"><label class="item">Valor recebido<input name="valor" data-reais value="${campoReais(t.valor)}" placeholder="R$" inputmode="decimal" autocomplete="off" maxlength="18" autofocus></label>
         <label class="item">Quando<input type="datetime-local" name="em" value="${paraCampo(t.pago_em ?? Date.now())}" max="${paraCampo(Date.now())}"></label></div>
       <div class="fichas" data-formas>${FORMAS.map(f => h`<button type="button" data-forma="${f}" aria-pressed="${t.pagamento === f}">${f}</button>`)}</div>
       <p class="nota nota-apos">Se não cobrou nada, escreva 0 no valor.</p>

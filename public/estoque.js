@@ -1,11 +1,10 @@
-import { $, $$, api, avisar, folha, h, icone, perguntar, pintar, plural, quando, reais, tentar } from './util.js';
+import { $, $$, api, avisar, campoReais, folha, h, icone, perguntar, pintar, plural, quando, reais, tentar } from './util.js';
 import { exportar, importar } from './troca.js';
 
 const FILTROS = { todos: 'Todos', acabando: 'Acabando', zerados: 'Zerados' };
 const MOVS = { entrada: 'Entrada', saida: 'Saída', contagem: 'Contagem', acerto: 'Acerto no SMB', venda: 'Venda', conserto: 'Usado em conserto', devolucao: 'Voltou para o estoque' };
 
 let raiz = null, filtro = 'todos', grupo = '', marca = '', busca = '', limite = 80, atual = null, dados = null, vez = 0, vezFicha = 0;
-const campo = v => (v / 100).toFixed(2).replace('.', ',');
 const numero = n => Number(n).toLocaleString('pt-BR');
 const nivel = p => p.servico ? '' : p.estoque <= 0 ? 'falhou' : p.estoque <= Math.max(p.minimo, 1) ? 'conserto' : 'pronto';
 
@@ -114,8 +113,8 @@ function mover(p, como) {
     async f => { const r = await api(`estoque/${p.id}/mover`, { tipo: como, qtd: f.qtd.value, obs: f.obs.value }); avisar(`Agora tem ${numero(r.estoque)}`); });
 }
 function formulario(p) {
-  const c = (rotulo, nome, v, o = '') => h`<label class="item">${rotulo}<input name="${nome}" value="${v ?? ''}" maxlength="120" autocomplete="off" placeholder="${o}" ${nome === 'nome' && 'autofocus'} ${nome === 'grupo' && 'list="grupos-estoque"'}></label>`;
-  folhaForm(p ? 'Corrigir produto' : 'Novo produto', h`<div class="grupo">${c('Nome', 'nome', p?.nome, 'Nome do produto')}${c('Grupo', 'grupo', p?.grupo ?? grupo, 'Capas, Telas...')}${c('Preço de venda', 'preco', p && campo(p.preco), 'R$')}${c('Código de barras', 'barras', p?.barras, 'Se quiser')}${c('Marca', 'marca', p?.marca, 'Se quiser')}${c('Fornecedor', 'fornecedor', p?.fornecedor, 'Se quiser')}${c('Avisar quando tiver só', 'minimo', p?.minimo ?? 1)}${!p && c('Quantidade agora', 'estoque', 0)}</div>
+  const c = (rotulo, nome, v, o = '') => h`<label class="item">${rotulo}<input name="${nome}" value="${v ?? ''}" maxlength="120" autocomplete="off" placeholder="${o}" ${nome === 'nome' && 'autofocus'} ${nome === 'grupo' && 'list="grupos-estoque"'} ${nome === 'preco' && 'data-reais'}></label>`;
+  folhaForm(p ? 'Corrigir produto' : 'Novo produto', h`<div class="grupo">${c('Nome', 'nome', p?.nome, 'Nome do produto')}${c('Grupo', 'grupo', p?.grupo ?? grupo, 'Capas, Telas...')}${c('Preço de venda', 'preco', p && campoReais(p.preco), 'R$')}${c('Código de barras', 'barras', p?.barras, 'Se quiser')}${c('Marca', 'marca', p?.marca, 'Se quiser')}${c('Fornecedor', 'fornecedor', p?.fornecedor, 'Se quiser')}${c('Avisar quando tiver só', 'minimo', p?.minimo ?? 1)}${!p && c('Quantidade agora', 'estoque', 0)}</div>
       <datalist id="grupos-estoque">${(dados?.grupos ?? []).map(g => h`<option value="${g.nome}">`)}</datalist>`,
     async f => { const r = await api('estoque' + (p ? '/' + p.id : ''), Object.fromEntries(new FormData(f)), p ? 'PUT' : 'POST'); atual = r.id; avisar(p ? 'Produto corrigido' : 'Produto cadastrado'); });
 }

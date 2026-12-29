@@ -11,6 +11,7 @@ import { criarApp, criarEventos, somAlarme, somMensagem } from './app.js';
 import { criarConversas } from './conversas.js';
 import { criarAlarmes } from './alarmes.js';
 import { conferirDados } from './conferencia.js';
+import { criarCopia } from './copia.js';
 import { criarInicio } from './inicio.js';
 import { criarModulos } from './modulos.js';
 import { PASTA, PORTA } from './caminhos.js';
@@ -69,7 +70,9 @@ const alarmes = criarAlarmes({
   aoTocarFora: async (titulo, texto) => guardiao.dizer('ALARME', titulo, texto, await somAlarme() ?? ''),
 });
 
+const copia = criarCopia({ db, pasta: PASTA, registrar, aoMudar: () => eventos.avisar('manutencao') });
 const servidor = criarApp({
+  copia,
   pasta: PASTA,
   db, contatos, wa, eventos, alarmes, modulos, guardiao, conversas,
   inicio: criarInicio(process.env.FERNANDO_DADOS ? 'FernandoCellTeste' : 'FernandoCell'),
@@ -98,6 +101,7 @@ servidor.listen(PORTA, '127.0.0.1', () => {
 /** De hora em hora: a cópia do dia, mesmo que o computador fique semanas ligado, e a verificação de versões quando vence. */
 function cuidar() {
   try { copiaDiaria(db, PASTA); } catch (e) { registrar(e); }
+  copia.cuidar().catch(registrar);
   if (modulos.devida()) modulos.verificar().catch(registrar);
 }
 

@@ -5,6 +5,7 @@ import { galeria } from './anexos.js';
 import { campoPrazo, mudarPrevisao } from './prazo.js';
 import { abrirConversa, formContato } from './conversas.js';
 import { registrarPagamento } from './pagamento.js';
+import { campoOrcamento } from './orcamento.js';
 import { mostrarPecas } from './pecas.js';
 import { fichaVenda, itemVenda } from './vendas.js';
 import { fazerTriagem, resumoTriagem } from './triagem.js';
@@ -17,6 +18,9 @@ export const NOMES = { fila: 'Na fila', conserto: 'Em conserto', pronto: 'Pronto
 export const selo = s => h`<span class="selo ${s}">${NOMES[s]}</span>`;
 const numero = id => 'Nº ' + String(id).padStart(4, '0');
 export const atrasado = t => t.previsao && t.previsao < Date.now() && ['fila', 'conserto'].includes(t.status);
+
+/** Dias desde o aviso de pronto, quando já passou da hora de o cliente buscar. */
+const esquecido = t => { const d = t.status === 'pronto' && t.avisado_em ? Math.floor((Date.now() - t.avisado_em) / 864e5) : 0; return d >= 3 && d; };
 
 let dados = { lista: [], mais: false }, limite = 60, filtro = 'abertos', busca = '', atual = null, aberto = null, raiz = null, vez = 0, antigo = null;
 
@@ -89,7 +93,7 @@ function lista() {
   if (filtro === 'antigos') return pintar($('[data-lista]', raiz), dados.lista.length ? h`<div class="grupo">${dados.lista.map(v => itemVenda(v, antigo))}</div>${dados.mais && h`<button class="botao largo" data-mais>Mostrar mais</button>`}` : h`<p class="nota">${busca.trim() ? 'Nada encontrado para esta busca.' : 'As ordens de serviço do SMB aparecem aqui depois da importação.'}</p>`);
   pintar($('[data-lista]', raiz), dados.lista.length
     ? h`<div class="grupo">${dados.lista.map(t => h`<button class="item" data-id="${t.id}" aria-current="${t.id === atual}">
-        <span class="meio"><b>${t.modelo}</b><small>${t.nome} · ${numero(t.id)}</small></span>${atrasado(t) ? h`<span class="selo falhou">Atrasado</span>` : selo(t.status)}</button>`)}</div>
+        <span class="meio"><b>${t.modelo}</b><small>${t.nome} · ${numero(t.id)}${esquecido(t) && h` · <span class="atrasado">avisado há ${esquecido(t)} dias</span>`}</small></span>${atrasado(t) ? h`<span class="selo falhou">Atrasado</span>` : selo(t.status)}</button>`)}</div>
       ${dados.mais && h`<button class="botao largo" data-mais>Mostrar mais</button>`}`
     : h`<p class="nota">${busca.trim() ? 'Nada encontrado para esta busca.' : 'Nenhum ticket aqui.'}</p>`);
 }
@@ -126,7 +130,7 @@ function ficha() {
     ${t.problemas.length > 0 && h`<p class="rotulo">Problema</p><div class="grupo">${t.problemas.map(p => h`<div class="item">${p}</div>`)}</div>`}
     ${t.descricao && h`<p class="rotulo">Descrição</p><div class="grupo descricao">${t.descricao}</div>`}
   </div>`);
-  mostrarPecas($('[data-pecas]', el), t);
+  mostrarPecas($('[data-pecas]', el), t, recarregar);
   const fotos = $('[data-fotos]', el);
   galeria(fotos, t, l => { t.anexos = l; if (!fotos.isConnected) recarregar(); });
   $$('[data-editar]', el).forEach(b => { b.onclick = () => formulario(t, null, b.classList.contains('item') ? 'valor' : 'nome'); });
@@ -142,7 +146,7 @@ function ficha() {
   $('[data-triagem]', el).onclick = () => fazerTriagem(t, recarregar);
   $('[data-excluir]', el).onclick = async () => {
     const n = t.anexos.length;
-    if (!await perguntar({ titulo: 'Excluir este ticket?', texto: `${t.modelo}, de ${t.nome}${n ? `, com ${n === 1 ? '1 arquivo' : n + ' arquivos'} de foto ou vídeo` : ''}. ${t.pago_em ? ` Os ${reais(t.valor)} recebidos saem do Faturamento.` : ''}${$('[data-pecas] [data-tirar]', el) ? ' As peças marcadas continuam fora do estoque: para devolver, tire cada uma antes de excluir.' : ''} Não dá para desfazer.`, sim: 'Excluir', perigo: true })) return;
+    if (!await perguntar({ titulo: 'Excluir este ticket?', texto: `${t.modelo}, de ${t.nome}${n ? `, com ${n === 1 ? '1 arquivo' : n + ' arquivos'} de foto ou vídeo` : ''}. ${t.pago_em ? ` Os ${reais(t.valor)} recebidos saem do Faturamento.` : ''}${!$('[data-pecas] [data-tirar]', el) ? '' : t.status === 'entregue' ? ' As peças continuam fora do estoque, porque foram usadas.' : ' As peças voltam para o estoque.'} Não dá para desfazer.`, sim: 'Excluir', perigo: true })) return;
     await tentar(async () => { pintar(el, ''); await api('tickets/' + t.id, {}, 'DELETE'); atual = null; avisar('Ticket excluído'); });
     recarregar();
   };
@@ -180,19 +184,23 @@ export async function recarregarTickets() {
 }
 
 /** Os campos de um aparelho. Cada um tem os próprios problemas, valor e previsão. */
-function blocoAparelho(v, foco) {
+function blocoAparelho(area, v, foco, aoMudar) {
   const el = document.createElement('div'), marcados = v.problemas ?? [], extras = marcados.filter(p => !PROBLEMAS.includes(p));
   const auto = c => c === foco && 'autofocus';
   pintar(el, h`<h3 class="numero-aparelho"></h3>
     <p class="rotulo">Aparelho</p>
-    <div class="grupo"><label class="item">Modelo<input name="modelo" value="${v.modelo}" placeholder="Ex.: iPhone 13, Galaxy A54" autocomplete="off" maxlength="120" ${auto('modelo')}></label>
-      <label class="item">Valor do serviço<input name="valor" value="${typeof v.valor === 'string' ? v.valor : v.valor != null && (v.valor / 100).toFixed(2).replace('.', ',')}" placeholder="R$ (opcional)" inputmode="decimal" autocomplete="off" maxlength="14" ${auto('valor')}></label></div>
+    <div class="grupo"><label class="item">Modelo<input name="modelo" value="${v.modelo}" placeholder="Ex.: iPhone 13, Galaxy A54" autocomplete="off" maxlength="120" ${auto('modelo')}></label></div>
     <div data-propria><p class="rotulo">Previsão de entrega</p><div data-previsao-campo></div></div>
     <p class="rotulo">Problema</p>
     <div class="grupo problemas">${[...PROBLEMAS, ...extras].map(p => h`<label class="item"><input class="marca" type="checkbox" name="problemas" value="${p}" ${marcados.includes(p) && 'checked'}>${p}</label>`)}</div>
+    <div data-orcamento></div>
     <p class="rotulo">Descrição (opcional)</p>
     <div class="grupo"><textarea class="texto" name="descricao" maxlength="2000" placeholder="Detalhes, senha do aparelho">${v.descricao}</textarea></div>`);
-  return el;
+  area.append(el);
+  const modelo = () => $('[name=modelo]', el).value.trim(), problemas = () => $$('[name=problemas]:checked', el).map(p => p.value);
+  const orcamento = campoOrcamento($('[data-orcamento]', el), { v, foco: foco === 'valor', modelo, problemas, aoMudar });
+  el.addEventListener('input', () => orcamento.atualizar());
+  return { el, orcamento };
 }
 
 export function formulario(t, inicial = {}, foco = 'nome') {
@@ -223,12 +231,11 @@ export function formulario(t, inicial = {}, foco = 'nome') {
   let espera, vezPrevia = 0;
 
   function criarBloco(x) {
-    const i = blocos.length, el = blocoAparelho(x, foco);
-    area.append(el);
+    const i = blocos.length, { el, orcamento } = blocoAparelho(area, x, foco, () => { $('.erro', d).textContent = ''; });
     const b = { el, campo: n => $(`[name=${n}]`, el) };
     b.previsao = campoPrazo($('[data-previsao-campo]', el), { rotulo: 'Dia e hora', valor: x.previsao ?? null, opcional: true, aoMudar: () => pedirPrevia() });
-    b.ler = () => ({ modelo: b.campo('modelo').value, valor: b.campo('valor').value, descricao: b.campo('descricao').value, problemas: $$('[name=problemas]:checked', el).map(p => p.value), previsao: b.previsao.valor });
-    sugerirTexto(b.campo('modelo'), 'modelo', () => pedirPrevia());
+    b.ler = () => ({ modelo: b.campo('modelo').value, ...orcamento.ler(), descricao: b.campo('descricao').value, problemas: $$('[name=problemas]:checked', el).map(p => p.value), previsao: b.previsao.valor });
+    sugerirTexto(b.campo('modelo'), 'modelo', () => { orcamento.atualizar(); pedirPrevia(); });
     blocos[i] = b;
   }
   const ativos = () => blocos.slice(0, quantos);
@@ -310,7 +317,14 @@ export function formulario(t, inicial = {}, foco = 'nome') {
       if (unida && comum.invalido) throw new Error('Não entendi a previsão de todos. Exemplo: 30/12 18h');
       const ruim = unida ? -1 : ativos().findIndex(b => b.previsao.invalido);
       if (ruim >= 0) throw new Error(`${quantos > 1 ? `Aparelho ${ruim + 1}: não` : 'Não'} entendi a previsão. Exemplo: 30/12 18h`);
-      const novo = await api(t ? 'tickets/' + t.id : 'tickets', ler(), t ? 'PUT' : 'POST');
+      const mandar = mais => api(t ? 'tickets/' + t.id : 'tickets', { ...ler(), ...mais }, t ? 'PUT' : 'POST');
+      const novo = await mandar().catch(async e => {
+        if (e.status !== 409) throw e;
+        // Falta no estoque: quem está no balcão decide se a peça existe de verdade.
+        if (!await perguntar({ titulo: 'Usar mesmo assim?', texto: `${e.message}. A quantidade vai ficar negativa até alguém contar.`, sim: 'Usar' })) return null;
+        return mandar({ semEstoque: true });
+      });
+      if (!novo) { salvar.disabled = false; return; }
       if (rasc) rasc.salvo();
       d.close();
       if (t) { avisar('Ticket atualizado'); return recarregar(); }

@@ -74,7 +74,7 @@ export function frasePrazo(ms, agora = Date.now()) {
 
 /** "1.250,50", "R$ 80" ou "80.5" em centavos. Vazio = null; texto que não é valor = undefined. */
 export function lerValor(v) {
-  let t = String(v ?? '').replace(/R\$|\s/g, '');
+  let t = String(v ?? '').replace(/R\$|\s/g, '').replace(/,$/, '');
   if (!t) return null;
   if (t.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
   return /^\d{1,7}(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : undefined;

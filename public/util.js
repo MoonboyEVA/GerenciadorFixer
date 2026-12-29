@@ -22,7 +22,7 @@ export async function api(caminho, corpo, metodo) {
   }
   const d = await r.json();
   if (r.status === 401 && !['entrar', 'pin'].includes(caminho)) dispatchEvent(new Event('bloquear'));
-  if (!r.ok) throw new Error(d.erro);
+  if (!r.ok) throw Object.assign(new Error(d.erro), { status: r.status });
   return d;
 }
 
@@ -102,6 +102,33 @@ export function quando(ms) {
 export const semAcento = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const fReais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const reais = centavos => fReais.format(centavos / 100);
+/** Centavos do jeito que aparecem em um campo de dinheiro. */
+export const campoReais = centavos => centavos == null ? '' : reais(centavos).replace(/\s/g, ' ');
+/** Todo campo com data-reais mostra R$ e os pontos sozinho enquanto se digita: 1250 vira R$ 1.250, e ao sair, R$ 1.250,00. */
+export function ligarDinheiro() {
+  const montar = (t, antes) => {
+    const [int, ...dec] = t.replace(/[^\d,]/g, '').split(','), n = int.replace(/^0+(?=\d)/, '').slice(0, 7);
+    return n || dec.length ? antes + (n || '0').replace(/\B(?=(\d{3})+$)/g, '.') + (dec.length ? ',' + dec.join('').slice(0, 2) : '') : '';
+  };
+  const antes = c => c.dataset.reais === 'sem' ? '' : 'R$ ';
+  addEventListener('input', e => {
+    const c = e.target;
+    if (!c.matches?.('[data-reais]')) return;
+    let v = c.value, resto = v.slice(c.selectionStart).replace(/[^\d,]/g, '').length;
+    // O ponto do teclado numérico vale como vírgula; colado de fora, "80.50" também.
+    if (!v.includes(',') && (e.data === '.' || e.inputType === 'insertFromPaste')) v = v.replace(/\.(\d{0,2})$/, ',$1');
+    v = c.value = montar(v, antes(c));
+    let i = v.length;
+    while (resto > 0 && i > 0) if (/[\d,]/.test(v[--i])) resto--;
+    if (document.activeElement === c) c.setSelectionRange(i, i);
+  }, true);
+  addEventListener('focusout', e => {
+    const c = e.target;
+    if (!c.matches?.('[data-reais]') || !/\d/.test(c.value)) return;
+    const [int, dec = ''] = c.value.split(',');
+    c.value = int + ',' + dec.padEnd(2, '0');
+  }, true);
+}
 /** Data no formato dos campos de dia e hora: 2026-12-28T14:00 */
 export function paraCampo(ms) {
   if (!ms) return '';

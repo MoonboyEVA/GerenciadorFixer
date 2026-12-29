@@ -1,5 +1,6 @@
 import { lerConfig } from './banco.js';
 import { grupoDe, marcaDe, NOMES_GRUPOS } from './categorias.js';
+import { gruposDoProblema, serveNo } from './modelos.js';
 import { lerValor, limpar } from './regras.js';
 import { procurar, transacao } from './busca.js';
 
@@ -51,8 +52,26 @@ export function criarEstoque({ db, falhar, texto, eventos }) {
     return { ...p, movs, vendidos: n, ultimaVenda: ultima };
   }
 
+  const pecasDe = ticket => db.prepare(`SELECT p.id, p.nome, p.preco, p.estoque, -sum(m.qtd) AS qtd FROM estoque_mov m JOIN produtos p ON p.id = m.produto_id WHERE m.ticket_id = ? GROUP BY p.id HAVING -sum(m.qtd) > 0 ORDER BY min(m.id)`).all(ticket);
+  /** Deixa o ticket com exatamente estas peças: o que entrou sai do estoque, o que saiu volta. Quem chama abre a transação. */
+  function acertarPecas(ticket, lista, semEstoque) {
+    if (!Array.isArray(lista) || lista.length > 30) falhar('Lista de peças inválida');
+    const quer = new Map(), tem = new Map(pecasDe(ticket).map(p => [p.id, p.qtd]));
+    for (const p of lista) {
+      if (!Number.isInteger(p?.qtd) || p.qtd < 1 || p.qtd > 99) falhar('Quantidade inválida');
+      quer.set(p.id, (quer.get(p.id) ?? 0) + p.qtd);
+    }
+    for (const [id, qtd] of tem) if (!quer.has(id)) mexer(id, 'devolucao', qtd, { ticket });
+    for (const [id, qtd] of quer) {
+      const p = produto(id), mais = qtd - (tem.get(id) ?? 0);
+      if (mais > 0 && p.servico) falhar('Isto não é uma peça');
+      if (mais > 0 && p.estoque < mais && !semEstoque) falhar(p.estoque > 0 ? `Só tem ${p.estoque} de ${p.nome} no estoque` : `${p.nome} está zerado no estoque`, 409);
+      if (mais) mexer(p.id, mais > 0 ? 'conserto' : 'devolucao', -mais, { ticket });
+    }
+  }
+
   return {
-    produto, mexer, ler, criar, corrigir,
+    produto, mexer, ler, criar, corrigir, pecasDe, acertarPecas, mudou,
     rotas: {
       'GET /api/estoque': ({ busca }) => {
         const onde = ['ativo = 1'], valores = [], filtro = busca.get('filtro'), limite = Math.min(2000, Number(busca.get('limite')) || 80);
@@ -77,6 +96,14 @@ export function criarEstoque({ db, falhar, texto, eventos }) {
         const lista = db.prepare(`SELECT ${colunas}, 0 exato FROM produtos WHERE ${onde.join(' AND ')} ORDER BY estoque <= 0, (SELECT count(*) FROM venda_itens WHERE codigo = produtos.codigo) DESC, nome LIMIT 9`).all(...valores);
         return exato ? [exato, ...lista.filter(p => p.id !== exato.id)].slice(0, 9) : lista;
       },
+      // As peças que resolvem os problemas marcados, com as que servem no aparelho na frente.
+      'GET /api/estoque/pecas': ({ busca }) => {
+        const serve = serveNo(texto(busca.get('modelo'), 120));
+        return gruposDoProblema(busca.getAll('problema').slice(0, 30)).map(grupo => {
+          const todas = db.prepare('SELECT id, nome, preco, estoque FROM produtos WHERE ativo = 1 AND servico = 0 AND grupo = ? ORDER BY estoque <= 0, nome').all(grupo), servem = todas.filter(p => serve(p.nome));
+          return { grupo, servem, outras: todas.filter(p => !servem.includes(p)) };
+        });
+      },
       'GET /api/estoque/:id': ({ id }) => ver(id),
       'POST /api/estoque': ({ corpo }) => {
         const p = ler(corpo), qtd = inteiro(corpo.estoque || 0, 'Quantidade inválida'), id = transacao(db, () => criar(p, null, qtd, 'Cadastro'));
@@ -97,7 +124,7 @@ export function criarEstoque({ db, falhar, texto, eventos }) {
       'POST /api/estoque/:id/voltar': ({ id }) => { produto(id); db.prepare('UPDATE produtos SET ativo = 1 WHERE id = ?').run(id); mudou(); return ver(id); },
 
       // Peças do estoque usadas em um conserto. O preço já está no valor do ticket: aqui só baixa a quantidade.
-      'GET /api/tickets/:id/pecas': ({ id }) => db.prepare(`SELECT p.id, p.nome, p.estoque, -sum(m.qtd) AS qtd FROM estoque_mov m JOIN produtos p ON p.id = m.produto_id WHERE m.ticket_id = ? GROUP BY p.id HAVING -sum(m.qtd) > 0 ORDER BY min(m.id)`).all(id),
+      'GET /api/tickets/:id/pecas': ({ id }) => pecasDe(id),
       'POST /api/tickets/:id/pecas': ({ id, corpo }) => {
         if (!db.prepare('SELECT 1 FROM tickets WHERE id = ?').get(id)) falhar('Ticket não encontrado', 404);
         const p = produto(corpo.produto), tirar = corpo.qtd === -1;

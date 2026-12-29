@@ -1,4 +1,5 @@
-import { $, $$, api, avisar, folha, fone, h, horaDe, icone, perguntar, pintar, plural, quando, tentar } from './util.js';
+import { $, $$, api, avisar, folha, fone, h, horaDe, icone, ligarDinheiro, perguntar, pintar, plural, quando, tentar } from './util.js';
+import { cena3d } from './cena.js';
 import { abrirAntigo, abrirTicket, buscarTicket, escolhido, filtrarPor, formulario, recarregarTickets, telaTickets } from './tickets.js';
 import { agendar, formulario as formularioAgenda, irParaDia, marcarAgora, recarregarAgenda, telaAgenda, virouDia } from './agenda.js';
 import { conferirAlarme } from './alarme.js';
@@ -54,6 +55,7 @@ addEventListener('keydown', e => {
   if (/^\d$/.test(e.key)) tecla(e.key);
   else if (e.key === 'Backspace') tecla('x');
 });
+ligarDinheiro();
 addEventListener('bloquear', () => { if ($('#trava').hidden) mostrarTrava('entrar'); });
 // Entrar ou bloquear em uma janela vale para a outra.
 ouvir('entrou', async () => { if (!$('#trava').hidden && (await api('sessao')).logado) entrar(false); });
@@ -138,7 +140,7 @@ function engrenagem(dentes, raio, fase) {
   return h`<svg viewBox="${-t} ${-t} ${2 * t} ${2 * t}">${['halo', 'fio'].map(c => h`<g class="${c}"><path d="${d}"/><circle r="${cubo}"/></g>`)}</svg>`;
 }
 
-/** Celular na frente de duas engrenagens que encaixam de verdade: 12 e 8 dentes, giro na proporção inversa. */
+/** A mesma arte em traço, para computador sem placa de vídeo: 12 e 8 dentes, giro na proporção inversa. */
 function cena() {
   const A = { d: 12, r: 132, x: 330, y: 215 }, B = { d: 8, r: 88 }, ang = Math.PI * .36;
   B.x = A.x + Math.cos(ang) * 220; B.y = A.y + Math.sin(ang) * 220;
@@ -174,9 +176,10 @@ async function telaInicio(el) {
       ${proximos.length > 0 && h`<p class="rotulo">Hoje na agenda</p><div class="grupo hoje-agenda">${proximos.map(a => h`<button class="item" data-dia="${a.inicio}">
         <b class="hora-item">${horaDe(a.inicio)}</b><span class="meio"><b>${a.nome}</b><small>${[a.modelo, a.servico].filter(Boolean).join(' · ')}</small></span></button>`)}</div>`}
       <div class="pes dois"><button class="botao azul largo" data-novo title="F2">Novo ticket</button><button class="botao verde largo" data-vender title="F6">Vender</button></div>
+      ${r.copiaAtrasada > 0 && h`<div class="grupo"><button class="item" data-ajustes><span class="atrasado">Conecte o pendrive da cópia</span><span class="valor">${r.copiaAtrasada} dias sem cópia</span>${icone('seta', 'p seta')}</button></div>`}
       <div class="grupo rodape-wa" data-linha-wa>${linhaWa()}</div></div></div>`);
   $('.rodape-wa', el).style.marginTop = '16px';
-  $('.inicio', el).append(cena());
+  $('.inicio', el).append(cena3d() ?? cena());
   $('[data-novo]', el).onclick = () => formulario();
   $('[data-vender]', el).onclick = () => novaVenda();
   $$('[data-ver]', el).forEach(b => { b.onclick = () => { filtrarPor(b.dataset.ver); ir('tickets'); }; });
@@ -258,6 +261,7 @@ async function ajustes() {
       <div class="grupo"><div class="item">Avisar quando o cliente responder${simNao('avisar', cv.avisar)}</div>
         <div class="item">Abrir sempre em janela separada${simNao('soltar', sempreSolta.valor)}</div>
       </div>
+      <p class="rotulo">Cópia de segurança</p><div data-bloco-copia></div>
       <p class="rotulo">Computador</p><div data-bloco-computador>${blocoComputador(mn)}</div>
       <p class="rotulo">Aparência</p>
       <div class="segmentos" data-temas>${[['escuro', 'Escuro'], ['claro', 'Claro'], ['auto', 'Igual ao Windows']].map(([k, n]) => h`<button data-tema-op="${k}" aria-pressed="${k === tema}">${n}</button>`)}</div>
@@ -294,6 +298,7 @@ async function ajustes() {
   $('[data-loja]', d).onsubmit = e => { e.preventDefault(); tentar(async () => { await api('loja', Object.fromEntries(new FormData(e.target)), 'PUT'); avisar('Dados do papel salvos'); }); };
   d.addEventListener('close', () => { folhaAjustes = null; });
   ligarAlarmes(d, al);
+  mostrarCopia();
   d.addEventListener('click', async e => {
     const t = e.target.closest('button');
     if (!t) return;
@@ -319,6 +324,31 @@ async function ajustes() {
     e.preventDefault();
     tentar(async () => { const { rapidas, ...textos } = Object.fromEntries(new FormData(e.target)); await api('modelos', textos, 'PUT'); await api('conversas/config', { rapidas }, 'PUT'); avisar('Mensagens salvas'); });
   };
+}
+
+async function mostrarCopia() {
+  const c = await api('copia'), el = folhaAjustes && $('[data-bloco-copia]', folhaAjustes);
+  if (!el) return;
+  const ultima = c.em ? `Última cópia: ${quando(c.em)}.` : 'Ainda sem cópia.';
+  pintar(el, h`<div class="grupo"><div class="item"><span class="meio quebra"><b>${c.ligada ? 'Cópia no pendrive ligada' : 'Copiar tudo para um pendrive'}</b>
+      <small class="${c.erro && 'atrasado'}">${!c.ligada ? 'Se este computador quebrar, a loja não perde nada. Uma vez por dia, sozinho.' : c.andando ? 'Copiando agora.' : `${c.erro} ${ultima} ${c.presente ? '' : 'Conecte o pendrive para atualizar.'}`}</small></span>
+      <button type="button" class="link" data-copia="${c.ligada ? 'agora' : 'escolher'}" ${c.andando && 'disabled'}>${c.ligada ? 'Copiar agora' : 'Escolher'}</button></div>
+    ${c.ligada && h`<div class="item"><button type="button" class="link" data-copia="escolher">Trocar pendrive</button><button type="button" class="link perigo direita" data-copia="desligar">Parar de copiar</button></div>`}</div>`);
+  $$('[data-copia]', el).forEach(b => { b.onclick = () => tentar(async () => {
+    const que = b.dataset.copia;
+    if (que === 'escolher') return escolherPendrive();
+    if (que === 'desligar') { if (!await perguntar({ titulo: 'Parar de copiar?', texto: 'O que já está no pendrive continua lá.', sim: 'Parar', perigo: true })) return; await api('copia', {}, 'DELETE'); return mostrarCopia(); }
+    b.disabled = true;
+    try { await api('copia/agora', {}); avisar('Cópia feita'); } finally { await mostrarCopia(); }
+  }); });
+}
+async function escolherPendrive() {
+  const l = await api('copia/discos'), d = folha(h`<div class="barra"><button type="button" class="link" data-fechar>Cancelar</button><h2>Escolha o pendrive</h2><button type="button" class="link" data-de-novo>Procurar</button></div>
+    <div class="conteudo">${l.length ? h`<div class="grupo">${l.map(x => h`<button type="button" class="item" data-disco="${x.disco}">Disco ${x.disco.replace('\\', '')}<span class="valor">${x.livre != null && `${(x.livre / 1e9).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} GB livres`}</span>${icone('seta', 'p seta')}</button>`)}</div>`
+      : h`<div class="vazio curto"><h2>Nenhum pendrive conectado</h2><p>Conecte um e clique em Procurar.</p></div>`}
+      <p class="nota">Vão os dados e as fotos dos clientes: guarde o pendrive em lugar seguro.</p></div>`, 'folha baixa');
+  $('[data-de-novo]', d).onclick = () => { d.close(); tentar(escolherPendrive); };
+  $$('[data-disco]', d).forEach(b => { b.onclick = () => tentar(async () => { $$('button', d).forEach(x => { x.disabled = true; }); avisar('Copiando. Não tire o pendrive'); try { await api('copia', { disco: b.dataset.disco }); avisar('Cópia feita. Agora ela é automática'); } finally { d.close(); await mostrarCopia(); } }); });
 }
 
 const mostrarComputador = async () => { const m = await api('manutencao'); pintar(folhaAjustes && $('[data-bloco-computador]', folhaAjustes), blocoComputador(m)); };
@@ -365,7 +395,7 @@ fonte.onmessage = ({ data }) => {
     if (data === 'clientes') await recarregarClientes();
     if (data === 'faturamento') await recarregarFaturamento();
     if (data === 'alarme' && !solta) await conferirAlarme();
-    if (data === 'manutencao' && folhaAjustes) await mostrarComputador();
+    if (data === 'manutencao' && folhaAjustes) { await mostrarComputador(); await mostrarCopia(); }
     if (data === 'conversas') { await conferirRecados(); await recarregarConversas(); await recarregarTickets(); }
     if (data === 'envios') { await recarregarConversas(); await historico(); await recarregarTickets(); await recarregarAgenda(); }
   });

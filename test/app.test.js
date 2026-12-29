@@ -6,6 +6,7 @@ import { calcularFaturamento } from '../server/faturamento.js';
 import { conferirDados } from '../server/conferencia.js';
 import { criarModulos, escolherVersao, mudancas } from '../server/modulos.js';
 import { criarContatos } from '../server/contatos.js';
+import { serveNo } from '../server/modelos.js';
 import { criarFila } from '../server/fila.js';
 import { criarApp, criarEventos, deMensagem } from '../server/app.js';
 import { criarAlarmes } from '../server/alarmes.js';
@@ -97,6 +98,44 @@ test('ticket corrigido: o cadastro do cliente é acertado, sem deixar um errado 
   await a.chamar('tickets', { ...cliente, nome: 'Bruno', telefone: '31966665555' });
   await a.chamar(`tickets/${d.id}`, { ...cliente, telefone: '31966665555' }, 'PUT');
   assert.ok((await pessoas()).some(p => p[0] === 'Bruno' && p[1] === '5531966665555'));
+});
+
+test('ticket com peças: baixa o estoque, acerta na correção, devolve ao excluir e avisa quando falta', async t => {
+  const a = await montar(t);
+  await a.chamar('configurar', { pin: '123456' });
+  const novo = async (nome, preco, estoque) => (await a.chamar('estoque', { nome, preco, estoque })).d.id;
+  const tela = await novo('FRONTAL IPHONE 13 OLED', '200', 1), bateria = await novo('BATERIA IPHONE 13', 'R$ 150,00', 5), tem = async id => (await a.chamar('estoque/' + id)).d.estoque;
+  const corpo = { ...cliente, valor: 'R$ 1.207,50', acrescimo: '15', pecas: [{ id: tela, qtd: 1 }, { id: bateria, qtd: 2 }] };
+  const { d } = await a.chamar('tickets', corpo);
+  assert.deepEqual([d.valor, d.acrescimo, d.pecas.map(p => [p.id, p.qtd, p.preco])], [120750, 15, [[tela, 1, 20000], [bateria, 2, 15000]]]);
+  assert.deepEqual([await tem(tela), await tem(bateria)], [0, 3]);
+  assert.equal((await a.chamar(`tickets/${d.id}`, corpo, 'PUT')).s, 200, 'salvar de novo com a mesma peça não pede outra');
+  assert.equal((await a.chamar('tickets', { ...corpo, modelo: 'Outro' })).s, 409);
+  assert.deepEqual([await tem(bateria), (await a.chamar('tickets')).d.lista.length], [3, 1], 'faltou uma peça: nada é gravado');
+  const c = (await a.chamar(`tickets/${d.id}`, { ...corpo, acrescimo: '12,5', pecas: [{ id: bateria, qtd: 1 }] }, 'PUT')).d;
+  assert.deepEqual([c.acrescimo, c.pecas.length, await tem(tela), await tem(bateria)], [12.5, 1, 1, 4]);
+  assert.equal((await a.chamar(`tickets/${d.id}`, cliente, 'PUT')).d.pecas.length, 1, 'quem não manda peças não mexe nelas');
+  for (const ruim of [{ acrescimo: '-5' }, { acrescimo: '1001' }, { pecas: [{ id: tela, qtd: 0 }] }, { pecas: 'x' }]) assert.equal((await a.chamar(`tickets/${d.id}`, { ...corpo, ...ruim }, 'PUT')).s, 400);
+  await a.chamar(`tickets/${d.id}`, null, 'DELETE');
+  assert.equal(await tem(bateria), 5);
+  const e = (await a.chamar('tickets', { ...corpo, semEstoque: true, pecas: [{ id: tela, qtd: 2 }] })).d;
+  assert.equal(await tem(tela), -1);
+  await a.chamar(`tickets/${e.id}/status`, { status: 'entregue' });
+  await a.chamar(`tickets/${e.id}`, null, 'DELETE');
+  assert.equal(await tem(tela), -1, 'conserto entregue usou a peça de verdade');
+  const f = (await a.chamar('tickets', { ...corpo, acrescimo: '', mao_obra: 'R$ 180,00', pecas: [{ id: bateria, qtd: 1 }] })).d;
+  assert.deepEqual([f.mao_obra, f.acrescimo], [18000, null]);
+  assert.equal((await a.chamar(`tickets/${f.id}`, { ...corpo, mao_obra: 'x' }, 'PUT')).s, 400);
+  const [telas] = (await a.chamar('estoque/pecas?modelo=iPhone+13&problema=Troca+de+tela&problema=Botões')).d;
+  assert.deepEqual([telas.grupo, telas.servem.map(p => p.id), telas.outras], ['Telas', [tela], []]);
+});
+
+test('peças: serve no modelo certo, do jeito que a loja escreve', () => {
+  for (const [aparelho, sim, nao] of [
+    ['iPhone 13', ['FRONTAL IPHONE 13 OLED'], ['FRONTAL 13 PRO MAX OLED', 'FRONTAL 13C COM ARO', 'FRONTAL REDMI 12 REDMI 13']], ['iPhone 7', ['FRONTAL IPHONE 7G BRANCA'], ['BATERIA IPHONNE 7 PLUS']],
+    ['iPhone 12 Pro', ['FRONTAL IPHONE 12-12 PRÓ'], ['FRONTAL IPHONE 12 VIVID']], ['Galaxy A14 5G', ['FRONTAL A14 5G'], ['FRONTAL A14 4G']], ['A03', ['FRONTAL A02S A03S A03'], ['FRONTAL A03 CORE']],
+    ['Moto G20', ['FRONTAL G10 G20 G30'], ['FRONTAL MOTO G200']], ['Redmi Note 11S', ['FRONTAL NOTE 11 11S 12S M4 PRO'], []], ['Galaxy A13', ['DOC DE CARGA SAMSUNG A134G'], []], ['Xiaomi 12', [], ['FRONTAL REDMI 12 REDMI 13']], ['Notebook', [], ['FRONTAL A10']],
+  ]) { const serve = serveNo(aparelho); for (const p of sim) assert.ok(serve(p), `${aparelho}: ${p}`); for (const p of nao) assert.ok(!serve(p), `${aparelho} não: ${p}`); }
 });
 
 test('papel impresso: dados da loja guardados e só com o código', async t => {
@@ -567,7 +606,7 @@ test('banco com as opções antigas: textos padrão atualizados, os da loja mant
   const pasta = mkdtempSync(join(tmpdir(), 'fc-v4-')), arq = join(pasta, 'fernando-cell.db');
   abrirBanco(pasta).close();
   const v4 = new DatabaseSync(arq);
-  v4.exec(`DROP TABLE venda_itens; DROP TABLE venda_pagamentos; DROP TABLE estoque_mov; DROP TABLE vendas; DROP TABLE produtos; DROP TABLE clientes; DROP TABLE smb_arquivo; ALTER TABLE tickets DROP COLUMN pagamento; DROP INDEX tickets_pago; ALTER TABLE tickets DROP COLUMN pago_em; ALTER TABLE tickets DROP COLUMN pago_auto;
+  v4.exec(`DROP TABLE venda_itens; DROP TABLE venda_pagamentos; DROP TABLE estoque_mov; DROP TABLE vendas; DROP TABLE produtos; DROP TABLE clientes; DROP TABLE smb_arquivo; ALTER TABLE tickets DROP COLUMN pagamento; ALTER TABLE tickets DROP COLUMN acrescimo; ALTER TABLE tickets DROP COLUMN mao_obra; DROP INDEX tickets_pago; ALTER TABLE tickets DROP COLUMN pago_em; ALTER TABLE tickets DROP COLUMN pago_auto;
     ALTER TABLE mensagens ADD COLUMN escolha TEXT NOT NULL DEFAULT ''; ALTER TABLE conversas ADD COLUMN pedido TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 4;
     INSERT INTO tickets (nome, telefone, modelo, criado_em, atualizado_em, valor, status) VALUES ('A', '1', 'B', 1, 7, 900, 'entregue'), ('C', '2', 'D', 1, 7, 900, 'pronto')`);
   gravarConfig(v4, 'modelos', { entrada: 'Oi\n{aparelhos}\nQualquer dúvida, é só responder.', previsao: 'Texto da loja {prazo}', respostaOk: 'x' });

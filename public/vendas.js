@@ -101,7 +101,7 @@ function pintarItens() {
   pintar($('[data-itens]', raiz), h`${c.itens.length ? h`<div class="grupo">${c.itens.map((i, n) => h`<div class="item linha-venda" data-n="${n}">
       <span class="meio">${i.produto == null ? h`<input data-nome value="${i.nome}" placeholder="Nome do item" maxlength="120" aria-label="Nome do item">` : h`<b>${i.nome}</b>`}<small class="${i.produto != null && i.qtd > i.estoque && 'atrasado'}">${i.produto == null ? 'Fora do estoque' : i.qtd > i.estoque ? `Só tem ${Math.max(0, i.estoque)}` : `Tem ${i.estoque}`}</small></span>
       <span class="contador"><button class="redondo" data-qtd="-1" aria-label="Menos um">${icone('menos', 'p')}</button><b>${i.qtd}</b><button class="redondo" data-qtd="1" aria-label="Mais um">${icone('mais', 'p')}</button></span>
-      <label class="preco">R$<input data-preco value="${texto(i.unitario)}" placeholder="0,00" inputmode="decimal" maxlength="12" aria-label="Preço de cada"></label>
+      <label class="preco">R$<input data-preco data-reais="sem" value="${texto(i.unitario)}" placeholder="0,00" inputmode="decimal" maxlength="12" aria-label="Preço de cada"></label>
       <b class="dinheiro" data-soma>${reais(i.qtd * i.unitario)}</b><button class="redondo pequeno" data-tirar aria-label="Tirar">${icone('x', 'p')}</button></div>`)}</div>`
     : h`<div class="vazio curto">${icone('vendas')}<h2>Nenhum produto ainda</h2><p>Escreva o nome ou o código ali em cima.</p></div>`}
     <button class="link" data-avulso>Adicionar item fora do estoque</button>`);
@@ -118,10 +118,10 @@ function pintarPagar() {
   }
   pintar(el, h`<form novalidate><div class="grupo total"><span>Total</span><b class="grande" data-total></b></div>
     <p class="rotulo">Pagamento</p><div class="fichas formas">${FORMAS.map(f => h`<button type="button" data-forma="${f}" aria-pressed="${!c.dividir && c.forma === f}">${f}</button>`)}<button type="button" data-dividir aria-pressed="${c.dividir}">Dividir</button></div>
-    ${c.dividir ? h`<div class="grupo">${FORMAS.map(f => h`<label class="item">${f}<input data-parte-de="${f}" value="${c.partes[f] ?? ''}" placeholder="R$" inputmode="decimal" autocomplete="off" maxlength="12"></label>`)}</div>`
-      : c.forma === 'Dinheiro' && h`<div class="grupo"><label class="item">Recebido<input name="recebido" value="${c.recebido}" placeholder="Valor certo" inputmode="decimal" autocomplete="off" maxlength="12"></label></div>`}
+    ${c.dividir ? h`<div class="grupo">${FORMAS.map(f => h`<label class="item">${f}<input data-reais data-parte-de="${f}" value="${c.partes[f] ?? ''}" placeholder="R$" inputmode="decimal" autocomplete="off" maxlength="18"></label>`)}</div>`
+      : c.forma === 'Dinheiro' && h`<div class="grupo"><label class="item">Recebido<input name="recebido" data-reais value="${c.recebido}" placeholder="Valor certo" inputmode="decimal" autocomplete="off" maxlength="18"></label></div>`}
     <p class="nota nota-apos" data-conta aria-live="polite"></p>
-    <div class="grupo"><label class="item">Desconto<input name="desconto" value="${c.desconto}" placeholder="R$" inputmode="decimal" autocomplete="off" maxlength="12"></label></div>
+    <div class="grupo"><label class="item">Desconto<input name="desconto" data-reais value="${c.desconto}" placeholder="R$" inputmode="decimal" autocomplete="off" maxlength="18"></label></div>
     <p class="rotulo">Cliente, se quiser</p><div class="grupo"><label class="item">Nome<input name="nome" value="${c.cliente.nome}" placeholder="Balcão" autocomplete="off" maxlength="120"></label>
       <label class="item">Telefone<input name="telefone" value="${c.cliente.telefone ? /^\d+$/.test(c.cliente.telefone) ? fone(c.cliente.telefone) : c.cliente.telefone : ''}" placeholder="(00) 00000-0000" inputmode="tel" autocomplete="off"></label></div>
     <button class="botao verde largo" data-finalizar title="F9"></button>${c.itens.length > 0 && h`<button type="button" class="link perigo centro" data-limpar>Limpar tudo</button>`}</form>`);
